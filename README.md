@@ -21,7 +21,7 @@ The project is already set up for Vercel. Easiest path if you have GitHub:
 
 ### GitHub + Vercel
 
-In PowerShell, in `F:\AI\Grok\GrokBuild\orrery`:
+In PowerShell, in `F:\AI\Projects\orrery`:
 
 ```powershell
 git init
