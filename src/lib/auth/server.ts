@@ -174,6 +174,9 @@ const grokOAuthPlugin = authConfigured
           // so existing users map to the same account. 1.7's default for plain
           // OAuth providers reads `id` only.
           accountSubject: ({ profile }) => legacyAccountSubject(profile),
+          // 1.7 turns PKCE on by default; 1.6 never sent it to the broker. Keep
+          // the 1.6 wire request until the broker's PKCE path is verified.
+          pkce: false,
         })),
       }),
       GROK_PROVIDERS.map((p) => p.providerId),
@@ -226,6 +229,11 @@ export const auth = betterAuth({
   // Secure + the names ourselves. (Browsers allow Secure cookies on
   // `http://localhost`, so local dev still works.)
   advanced: {
+    // 1.7 checks the live DB schema on the first auth request of each process,
+    // so even an anonymous `/get-session` needs the DB. 1.6 never did; keep that.
+    // `migrations/0001_auth.sql` matches 1.7's expected schema (checked when
+    // upgrading). Flip to `true` to have Better Auth verify it at runtime.
+    database: { validateSchema: false },
     useSecureCookies: false,
     defaultCookieAttributes: { secure: true, sameSite: "lax", path: "/" },
     cookies: {
