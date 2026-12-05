@@ -38,6 +38,7 @@ import { ensureDbReady, getPglite } from "../db";
 import { emailAndPasswordEnabled } from "./email-password";
 import { GROK_PROVIDERS } from "./providers";
 import { pgliteDialect } from "./pglite-dialect";
+import { legacyAccountSubject, withBrokerCallbackPath } from "./broker-callback";
 import {
   GROK_ISSUER_DEFAULT,
   PREVIEW_ALLOWED_HOSTS,
@@ -147,26 +148,39 @@ export const SESSION_TOKEN_COOKIE = "__Host-grok-auth.session_token";
 
 // Built separately so the `betterAuth({...})` call stays easy to edit without
 // breaking brackets (models often trip on the conditional plugin spread).
+// `withBrokerCallbackPath` keeps the callback at `/api/auth/oauth2/callback/<id>`
+// (the path the broker allows) on Better Auth 1.7+, which otherwise moved it to
+// the core `/api/auth/callback/<id>` — see `./broker-callback`.
 const grokOAuthPlugin = authConfigured
-  ? genericOAuth({
-      config: GROK_PROVIDERS.map(({ providerId, idp }) => ({
-        providerId,
-        clientId: grokClientId as string,
-        clientSecret: grokClientSecret as string,
-        // Prefer static endpoints over `discoveryUrl` so initiating (and
-        // completing) OAuth does not wait on a broker discovery fetch.
-        authorizationUrl: grokAuthorizationUrl,
-        tokenUrl: grokTokenUrl,
-        userInfoUrl: grokUserInfoUrl,
-        scopes: ["openid", "profile", "email"],
-        // `prompt: "login"` forces the broker to re-authenticate against the
-        // upstream on every sign-in instead of silently reusing an existing
-        // broker session. Combined with the broker sending Google
-        // `prompt=select_account`, the user always gets the account chooser
-        // and can pick (or switch) which account to sign in with.
-        authorizationUrlParams: { idp, prompt: "login" },
-      })),
-    })
+  ? withBrokerCallbackPath(
+      genericOAuth({
+        config: GROK_PROVIDERS.map(({ providerId, idp }) => ({
+          providerId,
+          clientId: grokClientId as string,
+          clientSecret: grokClientSecret as string,
+          // Prefer static endpoints over `discoveryUrl` so initiating (and
+          // completing) OAuth does not wait on a broker discovery fetch.
+          authorizationUrl: grokAuthorizationUrl,
+          tokenUrl: grokTokenUrl,
+          userInfoUrl: grokUserInfoUrl,
+          scopes: ["openid", "profile", "email"],
+          // `prompt: "login"` forces the broker to re-authenticate against the
+          // upstream on every sign-in instead of silently reusing an existing
+          // broker session. Combined with the broker sending Google
+          // `prompt=select_account`, the user always gets the account chooser
+          // and can pick (or switch) which account to sign in with.
+          authorizationUrlParams: { idp, prompt: "login" },
+          // Keep the account id Better Auth 1.6 stored (profile `id`, else `sub`),
+          // so existing users map to the same account. 1.7's default for plain
+          // OAuth providers reads `id` only.
+          accountSubject: ({ profile }) => legacyAccountSubject(profile),
+          // 1.7 turns PKCE on by default; 1.6 never sent it to the broker. Keep
+          // the 1.6 wire request until the broker's PKCE path is verified.
+          pkce: false,
+        })),
+      }),
+      GROK_PROVIDERS.map((p) => p.providerId),
+    )
   : null;
 
 export const auth = betterAuth({
@@ -215,6 +229,11 @@ export const auth = betterAuth({
   // Secure + the names ourselves. (Browsers allow Secure cookies on
   // `http://localhost`, so local dev still works.)
   advanced: {
+    // 1.7 checks the live DB schema on the first auth request of each process,
+    // so even an anonymous `/get-session` needs the DB. 1.6 never did; keep that.
+    // `migrations/0001_auth.sql` matches 1.7's expected schema (checked when
+    // upgrading). Flip to `true` to have Better Auth verify it at runtime.
+    database: { validateSchema: false },
     useSecureCookies: false,
     defaultCookieAttributes: { secure: true, sameSite: "lax", path: "/" },
     cookies: {
