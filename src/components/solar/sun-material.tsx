@@ -139,7 +139,7 @@ const fragment = /* glsl */ `
 
     float I = 0.11 + 0.7 * pow(mottle, 1.6) + 0.26 * fine * mottle + 2.6 * speck;
     // Dark filament channels threading the quiet surface.
-    I *= 1.0 - 0.66 * smoothstep(0.46, 0.84, channels);
+    I *= 1.0 - 0.55 * smoothstep(0.38, 0.92, channels);
 
     // Active regions: a knotted bright core, and fine loops fanning out.
     float core = 0.0;
@@ -159,6 +159,8 @@ const fragment = /* glsl */ `
       float life = 0.6 + 0.4 * sin(t * 0.05 + fi * 2.4);
       float knot = exp(-(d * d) / (size * size * 0.2));
       core += knot * (0.5 + 2.2 * knots) * life;
+      // A wide soft glow under each region: hot gas, without an edge.
+      core += exp(-(d * d) / (size * size * 2.2)) * 0.22 * life;
 
       // Direction round the region, as a unit vector in its tangent plane,
       // so the streaks have no seam where an angle would wrap. Taken from
@@ -171,15 +173,19 @@ const fragment = /* glsl */ `
       float wind = (d / size) * (fract(fi * 0.37) > 0.5 ? 0.42 : -0.42);
       dir = vec2(dir.x * cos(wind) - dir.y * sin(wind), dir.x * sin(wind) + dir.y * cos(wind));
       // Combed: many fine lines side by side.
-      float streak = noise(vec3(dir * 9.0, fi * 3.7 + d * 6.0));
-      float hair = noise(vec3(dir * 52.0, fi * 9.1 + d * 14.0 - t * 0.04));
-      float lines = pow(streak, 1.5) * (0.15 + 2.2 * pow(hair, 3.0));
+      // The pattern varies round the region and barely at all with distance
+      // from it. With a strong distance term the lines closed into rings
+      // round each region, like contours on a map, hard-edged and stepped.
+      float streak = noise(vec3(dir * 6.0, fi * 3.7 + d * 0.9));
+      float hair = noise(vec3(dir * 17.0, fi * 9.1 + d * 1.6 - t * 0.04));
+      // Soft bands of glowing gas, not drawn lines.
+      float lines = smoothstep(0.25, 0.85, streak) * (0.45 + 0.75 * hair);
       // Loops leave a region in a few sheaves, not all the way round.
-      float sheaf = smoothstep(0.22, 0.52, noise(vec3(dir * 1.7, fi * 5.3)));
-      float reach = exp(-d / (size * 2.4)) * smoothstep(0.0, size * 0.35, d);
+      float sheaf = smoothstep(0.38, 0.7, noise(vec3(dir * 1.7, fi * 5.3)));
+      float reach = exp(-d / (size * 1.5)) * smoothstep(0.0, size * 0.35, d);
       fans += lines * sheaf * reach * life;
     }
-    I += core * 3.4 + fans * 8.5;
+    I += core * 3.4 + fans * 3.0;
 
     // Limb BRIGHTENING, the opposite of visible light: at the edge the line
     // of sight runs through more of the thin hot gas, so the rim glows.
@@ -460,7 +466,7 @@ function arcCurve(arc: Arc, kink = 0, phase = 0) {
  * belongs to. Real ones are bundles of hair-fine filaments following
  * neighbouring field lines, not one rope.
  */
-const THREADS = 11;
+const THREADS = 9;
 
 function threadsFor(arc: Arc) {
   const rnd = mulberry(Math.floor(arc.seed * 1000) + 5);
@@ -471,7 +477,7 @@ function threadsFor(arc: Arc) {
     // than crossing each other.
     lean: (rnd() - 0.5) * 0.4,
     spread: 0.9 + rnd() * 0.2,
-    thick: 0.16 + rnd() * 0.22,
+    thick: 0.5 + rnd() * 0.5,
     phase: rnd() * 40,
   }));
 }
@@ -524,8 +530,8 @@ function Prominence({ arc, index }: { arc: Arc; index: number }) {
       };
       // 150 steps along, 6 round: fine enough that a thread stays a smooth
       // line when it fills the screen.
-      cores.push(tag(new TubeGeometry(curve, 150, arc.thick * k.thick, 6, false)));
-      halos.push(tag(new TubeGeometry(curve, 72, arc.thick * k.thick * 2.6, 5, false)));
+      cores.push(tag(new TubeGeometry(curve, 150, arc.thick * k.thick, 10, false)));
+      halos.push(tag(new TubeGeometry(curve, 72, arc.thick * k.thick * 3.0, 8, false)));
     }
     const coreGeo = mergeGeometries(cores)!;
     const haloGeo = mergeGeometries(halos)!;
@@ -533,8 +539,10 @@ function Prominence({ arc, index }: { arc: Arc; index: number }) {
     return {
       coreGeo,
       haloGeo,
-      core: arcMaterial(arc.seed, 1.3, 2.4),
-      halo: arcMaterial(arc.seed, 2.6, 0.3),
+      // Wide, dim and soft-edged, so overlapping threads melt into one
+      // body of glowing gas instead of reading as wires.
+      core: arcMaterial(arc.seed, 2.6, 0.75),
+      halo: arcMaterial(arc.seed, 3.4, 0.3),
     };
   }, [arc]);
   useEffect(

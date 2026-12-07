@@ -156,7 +156,7 @@ export function Star() {
   return (
     <group ref={group}>
       <mesh {...pick}>
-        <sphereGeometry args={[radius, 64, 64]} />
+        <sphereGeometry args={[radius, 160, 120]} />
         <SunMaterial />
       </mesh>
       <Prominences radius={radius} />
