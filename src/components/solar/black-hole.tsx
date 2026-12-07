@@ -123,11 +123,20 @@ void main() {
   alpha = max(alpha, (photon + photon2) * (0.75 + dop * 0.3));
 
   float hole = shadow * (1.0 - wrap * 0.9) * (1.0 - photon);
-  col *= 1.0 - hole * 0.92;
-  alpha = max(alpha, hole * 0.9);
+  // Fully opaque and fully black. At 0.9 the bright bulge behind showed
+  // through and the event horizon rendered as a tan disc.
+  col *= 1.0 - hole;
+  alpha = max(alpha, hole);
 
   if (alpha < 0.02) discard;
-  col = col / (1.0 + col * 0.18);
+  // Filmic shoulder. The old knee (col / (1 + 0.18 col)) still let the disc
+  // reach ~3x white, so the whole near side clipped and bloom flooded the
+  // shadow. This rolls off and tops out at 1, which keeps the
+  // orange-to-white gradient in the gas and leaves only the photon ring hot.
+  // Applied to the peak channel and scaled back, so the hue survives: a
+  // per-channel curve bleached the orange gas to cream.
+  float peak = max(col.r, max(col.g, col.b));
+  col *= (1.0 - exp(-peak * 0.75)) / max(peak, 1e-4);
   gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
 }
 `;
