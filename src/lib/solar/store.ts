@@ -17,6 +17,8 @@ export interface SolarState {
   muted: boolean;
   galaxyView: boolean;
   sgrASelected: boolean;
+  /** Nothing on screen but the scene: no HUD, no labels, no orbit lines. */
+  clean: boolean;
   togglePause: () => void;
   setPaused: (value: boolean) => void;
   setSpeed: (value: number) => void;
@@ -32,6 +34,7 @@ export interface SolarState {
   setGalaxyView: (value: boolean) => void;
   selectSgrA: (value: boolean) => void;
   dismissHint: () => void;
+  setClean: (value: boolean) => void;
 }
 
 export const useSolar = create<SolarState>((set) => ({
@@ -47,6 +50,7 @@ export const useSolar = create<SolarState>((set) => ({
   muted: true,
   galaxyView: false,
   sgrASelected: false,
+  clean: false,
   moonName: null,
   aboutOpen: false,
   togglePause: () => set((s) => ({ paused: !s.paused })),
@@ -113,6 +117,7 @@ export const useSolar = create<SolarState>((set) => ({
       hintVisible: false,
     })),
   dismissHint: () => set({ hintVisible: false }),
+  setClean: (clean) => set({ clean, aboutOpen: false, hintVisible: false }),
 }));
 
 /**
