@@ -22,7 +22,6 @@ import {
 } from "@/lib/solar/audio";
 import { galaxyTimeRef, simTimeRef, useSolar } from "@/lib/solar/store";
 import { cn } from "@/lib/utils";
-import { AuthChip } from "./auth-chip";
 
 /** Shared by the slider and the [ ] keys so the two cannot drift apart. */
 const MIN_SPEED = 0.25;
@@ -159,7 +158,6 @@ export function Hud() {
                 : "Visual scale · drag to orbit"}
           </p>
         </div>
-        <AuthChip />
       </header>
 
       {showWorldList ? (
