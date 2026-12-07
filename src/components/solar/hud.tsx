@@ -41,7 +41,7 @@ const keepFocus = (e: MouseEvent) => e.preventDefault();
 const MIN_SPEED = 0.25;
 const MAX_SPEED = 16;
 
-export function Hud() {
+export function Hud({ ready }: { ready: boolean }) {
   const paused = useSolar((s) => s.paused);
   const speed = useSolar((s) => s.speed);
   const selectedId = useSolar((s) => s.selectedId);
@@ -117,7 +117,9 @@ export function Hud() {
 
   return (
     <div className="pointer-events-none absolute inset-0 z-10 text-fg">
-      <header className="pointer-events-auto flex items-start justify-between gap-4 p-4 pt-[max(1rem,env(safe-area-inset-top))] sm:p-6">
+      {/* Soft scrim: the title and mode pills sit over the scene, and without
+          it they vanish whenever the Sun or an orbit line passes behind. */}
+      <header className="pointer-events-auto flex items-start justify-between gap-4 bg-gradient-to-b from-bg/80 via-bg/40 to-transparent p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-8 sm:p-6 sm:pb-10">
         <div>
           <h1 className="font-display text-3xl leading-none tracking-tight sm:text-4xl">
             Orrery
@@ -129,7 +131,7 @@ export function Hud() {
                 onMouseDown={keepFocus}
                 onClick={() => setScaleMode("visual")}
                 className={cn(
-                  "h-7 rounded-full px-2.5 text-[0.65rem] font-medium tracking-[0.12em] uppercase transition-colors duration-150",
+                  "h-9 rounded-full px-3 text-[0.65rem] font-medium tracking-[0.12em] uppercase transition-colors duration-150 sm:h-7 sm:px-2.5",
                   scaleMode === "visual" && !galaxyView
                     ? "bg-fg text-accent-fg"
                     : "text-muted hover:text-fg",
@@ -142,7 +144,7 @@ export function Hud() {
                 onMouseDown={keepFocus}
                 onClick={() => setScaleMode("true")}
                 className={cn(
-                  "h-7 rounded-full px-2.5 text-[0.65rem] font-medium tracking-[0.12em] uppercase transition-colors duration-150",
+                  "h-9 rounded-full px-3 text-[0.65rem] font-medium tracking-[0.12em] uppercase transition-colors duration-150 sm:h-7 sm:px-2.5",
                   scaleMode === "true" && !galaxyView
                     ? "bg-fg text-accent-fg"
                     : "text-muted hover:text-fg",
@@ -157,7 +159,7 @@ export function Hud() {
               onClick={() => setGalaxyView(!galaxyView)}
               aria-pressed={galaxyView}
               className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[0.65rem] font-medium tracking-[0.12em] uppercase shadow-[var(--shadow-border)] transition-colors duration-150",
+                "inline-flex h-10 items-center gap-1.5 rounded-full px-3 text-[0.65rem] sm:h-8 sm:px-2.5 font-medium tracking-[0.12em] uppercase shadow-[var(--shadow-border)] transition-colors duration-150",
                 galaxyView
                   ? "bg-fg text-accent-fg"
                   : "bg-surface text-muted hover:text-fg",
@@ -173,7 +175,7 @@ export function Hud() {
               : selectedId && selectedId !== "sun"
                 ? "Orbit slowed for a closer look · drag to look around"
                 : scaleMode === "true"
-                  ? "Sizes to scale · orbits compressed to fit"
+                  ? "Sizes to scale · distances shrunk about 380× to fit"
                   : "Visual scale · drag to orbit"}
           </p>
         </div>
@@ -183,7 +185,14 @@ export function Hud() {
       {showWorldList && !galaxyView ? (
         <nav
           aria-label="Worlds"
-          className="pointer-events-auto absolute top-28 bottom-36 left-0 flex w-32 flex-col justify-center gap-0.5 pl-[max(0.75rem,env(safe-area-inset-left))] pr-1 sm:top-24 sm:w-44 sm:px-4"
+          // Phone: one row of chips above the transport bar, scrolled sideways,
+          // and out of the way while a panel is open. The old column sat on
+          // top of the scene and took taps meant for planets. Wider screens
+          // keep the column down the left edge.
+          className={cn(
+            "pointer-events-auto absolute inset-x-0 bottom-[7.5rem] flex-row gap-1.5 overflow-x-auto px-3 pb-1 [scrollbar-width:none] sm:inset-x-auto sm:top-24 sm:bottom-36 sm:left-0 sm:w-44 sm:flex-col sm:justify-center sm:gap-0.5 sm:overflow-visible sm:px-4 sm:pb-0",
+            selected ? "hidden lg:flex" : "flex",
+          )}
         >
           {BODIES.map((body) => (
             <button
@@ -192,10 +201,10 @@ export function Hud() {
               onMouseDown={keepFocus}
               onClick={() => select(body.id === selectedId ? null : body.id)}
               className={cn(
-                "flex h-8 items-center gap-2 rounded-md px-2 text-left text-xs transition-colors duration-150 sm:h-9 sm:text-sm",
+                "flex h-10 shrink-0 items-center gap-2 rounded-full px-3.5 text-left text-xs shadow-[var(--shadow-border)] transition-colors duration-150 sm:h-9 sm:rounded-md sm:px-2 sm:text-sm sm:shadow-none",
                 selectedId === body.id
                   ? "bg-fg text-accent-fg"
-                  : "text-muted hover:bg-surface-2 hover:text-fg",
+                  : "bg-surface/85 text-muted hover:bg-surface-2 hover:text-fg sm:bg-transparent",
               )}
             >
               <span
@@ -211,19 +220,19 @@ export function Hud() {
 
       {sgrASelected ? <SgrAPanel /> : selected ? <InfoPanel bodyId={selected.id} /> : null}
 
-      {hintVisible && !selectedId && !galaxyView ? (
-        <p className="pointer-events-none absolute bottom-36 left-1/2 hidden -translate-x-1/2 text-center text-xs text-muted sm:block">
-          Click a world to approach
+      {ready && hintVisible && !selectedId && !galaxyView ? (
+        <p className="pointer-events-none absolute bottom-[11.25rem] left-1/2 -translate-x-1/2 text-center text-xs whitespace-nowrap text-muted [text-shadow:0_0_6px_var(--color-bg)] sm:bottom-36">
+          Choose a world to approach
         </p>
       ) : null}
-      {galaxyView && !sgrASelected ? (
-        <p className="pointer-events-none absolute bottom-36 left-1/2 hidden -translate-x-1/2 text-center text-xs text-muted sm:block">
-          Click Sagittarius A* for details
+      {ready && galaxyView && !sgrASelected ? (
+        <p className="pointer-events-none absolute bottom-32 left-1/2 -translate-x-1/2 text-center text-xs whitespace-nowrap text-muted [text-shadow:0_0_6px_var(--color-bg)]">
+          Choose Sagittarius A* for details
         </p>
       ) : null}
 
       <footer className="pointer-events-auto absolute inset-x-0 bottom-0 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-5">
-        <div className="mx-auto flex max-w-3xl flex-col gap-3 rounded-2xl bg-surface/90 p-3 shadow-[var(--shadow-border)] sm:flex-row sm:items-center sm:gap-4 sm:rounded-3xl sm:p-3 sm:pl-4">
+        <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl bg-surface/90 p-3 shadow-[var(--shadow-border)] sm:flex-nowrap sm:gap-4 sm:rounded-3xl sm:p-3 sm:pl-4">
           <div className="flex items-center gap-2">
             <Button
               type="button"
@@ -250,7 +259,7 @@ export function Hud() {
             <YearReadout />
           </div>
 
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="order-3 flex min-w-0 basis-full items-center gap-3 sm:order-none sm:basis-auto sm:flex-1">
             <span className="w-10 shrink-0 text-xs text-muted tabular-nums">
               {formatSpeed(speed)}
             </span>
@@ -264,7 +273,7 @@ export function Hud() {
             />
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="ml-auto flex items-center gap-1 sm:ml-0">
             <Button
               type="button"
               variant={muted ? "ghost" : "subtle"}
@@ -343,7 +352,7 @@ function YearReadout() {
   return (
     <span
       ref={ref}
-      className="min-w-24 text-xs text-muted tabular-nums"
+      className="min-w-16 text-xs text-muted tabular-nums sm:min-w-24"
       aria-label="Elapsed time"
     >
       0.00 yr
@@ -363,7 +372,7 @@ function InfoPanel({ bodyId }: { bodyId: BodyId }) {
   if (!body) return null;
 
   return (
-    <aside className="pointer-events-auto absolute right-3 bottom-36 left-3 max-h-[42vh] overflow-y-auto rounded-2xl bg-surface/92 p-4 shadow-[var(--shadow-border)] sm:right-6 sm:bottom-auto sm:left-auto sm:top-24 sm:w-80 sm:max-h-[calc(100dvh-12rem)] sm:rounded-3xl sm:p-5">
+    <aside className="pointer-events-auto absolute inset-x-3 bottom-[7.5rem] mx-auto max-h-[38vh] max-w-xl overflow-y-auto rounded-2xl bg-surface/95 p-4 shadow-[var(--shadow-border)] backdrop-blur-sm sm:bottom-28 lg:inset-x-auto lg:top-24 lg:right-6 lg:bottom-auto lg:mx-0 lg:max-h-[calc(100dvh-12rem)] lg:w-80 lg:max-w-none lg:rounded-3xl lg:p-5">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-[0.65rem] font-medium tracking-[0.16em] text-muted uppercase">
@@ -414,7 +423,7 @@ function SgrAPanel() {
   const selectSgrA = useSolar((s) => s.selectSgrA);
 
   return (
-    <aside className="pointer-events-auto absolute right-3 bottom-36 left-3 max-h-[42vh] overflow-y-auto rounded-2xl bg-surface/92 p-4 shadow-[var(--shadow-border)] sm:right-6 sm:bottom-auto sm:left-auto sm:top-24 sm:w-80 sm:max-h-[calc(100dvh-12rem)] sm:rounded-3xl sm:p-5">
+    <aside className="pointer-events-auto absolute inset-x-3 bottom-[7.5rem] mx-auto max-h-[38vh] max-w-xl overflow-y-auto rounded-2xl bg-surface/95 p-4 shadow-[var(--shadow-border)] backdrop-blur-sm sm:bottom-28 lg:inset-x-auto lg:top-24 lg:right-6 lg:bottom-auto lg:mx-0 lg:max-h-[calc(100dvh-12rem)] lg:w-80 lg:max-w-none lg:rounded-3xl lg:p-5">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-[0.65rem] font-medium tracking-[0.16em] text-muted uppercase">

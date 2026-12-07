@@ -195,6 +195,7 @@ export function Planet({ body }: { body: BodyDef }) {
   );
   const select = useSolar((s) => s.select);
   const scaleMode = useSolar((s) => s.scaleMode);
+  const dotTex = useDisposableTexture(makeGlowTexture);
   const pick = usePick(() => select(body.id));
   const radius = bodyRadius(body, scaleMode);
   // Shared with the shaders, which need to know where the globe is to cast
@@ -276,6 +277,21 @@ export function Planet({ body }: { body: BodyDef }) {
       {body.satellites?.map((sat) => (
         <Satellite key={sat.name} parent={body} sat={sat} />
       ))}
+      {/* In true-size mode the inner planets are smaller than a pixel from
+          the wide shot. A fixed-size dot keeps them findable; it sits behind
+          the globe as soon as the globe is big enough to see. */}
+      {scaleMode === "true" ? (
+        <sprite scale={[0.007, 0.007, 1]}>
+          <spriteMaterial
+            map={dotTex}
+            color={body.color}
+            sizeAttenuation={false}
+            transparent
+            depthWrite={false}
+            opacity={0.9}
+          />
+        </sprite>
+      ) : null}
       <BodyLabel id={body.id} name={body.name} radius={radius} />
     </group>
   );
@@ -436,7 +452,9 @@ function BodyLabel({
   const galaxyView = useSolar((s) => s.galaxyView);
   const select = useSolar((s) => s.select);
   if (!show || galaxyView) return null;
-  if (selectedId && selectedId !== id) return null;
+  // Nothing while a world is selected: the panel already names it, and the
+  // pill floated over the planet or under the header.
+  if (selectedId) return null;
   const lift = radius + Math.max(0.22, radius * 0.18);
   return (
     <Html
@@ -494,9 +512,14 @@ function OrbitTrail({ body }: { body: BodyDef }) {
 
   useEffect(() => () => geometry.dispose(), [geometry]);
 
+  // One orbit matters at a time. The selected world's path is drawn up, the
+  // rest fall back; with nothing selected they all sit quietly.
+  const selectedId = useSolar((s) => s.selectedId);
+  const opacity = selectedId === body.id ? 0.5 : selectedId ? 0.06 : 0.13;
+
   return (
     <lineLoop geometry={geometry}>
-      <lineBasicMaterial color="#c8ccd4" transparent opacity={0.16} />
+      <lineBasicMaterial color="#c8ccd4" transparent opacity={opacity} />
     </lineLoop>
   );
 }
