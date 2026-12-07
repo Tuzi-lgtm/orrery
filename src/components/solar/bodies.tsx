@@ -162,13 +162,14 @@ export function Star() {
       <Prominences radius={radius} />
       {/* A plain soft glow hugging the disc. No structure on purpose: the
           structure is the prominences, and they move. */}
-      <sprite scale={[radius * 3.6, radius * 3.6, 1]}>
+      <sprite scale={[radius * 4.4, radius * 4.4, 1]}>
         <spriteMaterial
           map={glowTex}
+          color="#ff9a3c"
           transparent
           depthWrite={false}
           blending={AdditiveBlending}
-          opacity={0.32}
+          opacity={0.75}
         />
       </sprite>
       <sprite scale={[haze, haze, 1]}>

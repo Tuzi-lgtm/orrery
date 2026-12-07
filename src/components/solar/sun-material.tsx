@@ -99,7 +99,7 @@ const fragment = /* glsl */ `
     // The hottest cells go past white, so they bloom the way the bright
     // knots in the arcs do. Kept to small patches: a whole disc at this
     // level tone-maps to cream.
-    col *= 1.0 + 1.8 * smoothstep(0.78, 0.93, heat);
+    col *= 1.0 + 2.2 * smoothstep(0.76, 0.92, heat);
 
     // Limb darkening. We see deeper, hotter gas at the centre of the disc
     // than at the edge, so the edge is dimmer and redder. This is what makes
@@ -119,7 +119,7 @@ export function SunMaterial() {
       uTime: { value: 0 },
       // Above 1 on purpose: the frame is tone mapped, so the centre of the
       // disc rolls off to white while the limb keeps its colour.
-      uGain: { value: 1.6 },
+      uGain: { value: 2.05 },
     }),
     [],
   );
