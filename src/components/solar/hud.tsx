@@ -1,6 +1,7 @@
 import {
   Eye,
   EyeOff,
+  Info,
   List,
   Locate,
   Orbit,
@@ -10,7 +11,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useEffect, useRef, type MouseEvent } from "react";
+import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import {
@@ -18,6 +19,7 @@ import {
   EARTH,
   KIND_LABEL,
   MOONS_AS_OF,
+  getBody,
   type BodyId,
 } from "@/lib/solar/bodies";
 import {
@@ -36,6 +38,10 @@ import { cn } from "@/lib/utils";
  * focus (Tab) is untouched.
  */
 const keepFocus = (e: MouseEvent) => e.preventDefault();
+
+/** Bottom sheet below the `lg` breakpoint, docked right above it. */
+const PANEL =
+  "pointer-events-auto absolute inset-x-3 bottom-[7.5rem] mx-auto max-h-[38vh] max-w-xl overflow-y-auto rounded-2xl bg-surface/95 p-4 shadow-[var(--shadow-border)] backdrop-blur-sm sm:bottom-28 lg:inset-x-auto lg:top-24 lg:right-6 lg:bottom-auto lg:mx-0 lg:max-h-[calc(100dvh-12rem)] lg:w-80 lg:max-w-none lg:rounded-3xl lg:p-5";
 
 /** Shared by the slider and the [ ] keys so the two cannot drift apart. */
 const MIN_SPEED = 0.25;
@@ -64,6 +70,9 @@ export function Hud({ ready }: { ready: boolean }) {
   const toggleMuted = useSolar((s) => s.toggleMuted);
   const setGalaxyView = useSolar((s) => s.setGalaxyView);
   const selectSgrA = useSolar((s) => s.selectSgrA);
+  const moonName = useSolar((s) => s.moonName);
+  const aboutOpen = useSolar((s) => s.aboutOpen);
+  const setAboutOpen = useSolar((s) => s.setAboutOpen);
 
   useEffect(() => {
     void setSoundEnabled(!muted);
@@ -89,7 +98,8 @@ export function Hud({ ready }: { ready: boolean }) {
         e.preventDefault();
         togglePause();
       } else if (e.code === "Escape") {
-        if (sgrASelected) selectSgrA(false);
+        if (useSolar.getState().aboutOpen) setAboutOpen(false);
+        else if (sgrASelected) selectSgrA(false);
         else if (galaxyView) setGalaxyView(false);
         else select(null);
       } else if (e.key === "[") {
@@ -111,7 +121,7 @@ export function Hud({ ready }: { ready: boolean }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [galaxyView, select, selectSgrA, setGalaxyView, setShowWorldList, setSpeed, sgrASelected, showWorldList, speed, toggleMuted, togglePause]);
+  }, [galaxyView, select, selectSgrA, setAboutOpen, setGalaxyView, setShowWorldList, setSpeed, sgrASelected, showWorldList, speed, toggleMuted, togglePause]);
 
   const selected = selectedId ? BODIES.find((b) => b.id === selectedId) : null;
 
@@ -176,9 +186,19 @@ export function Hud({ ready }: { ready: boolean }) {
                 ? "Orbit slowed for a closer look · drag to look around"
                 : scaleMode === "true"
                   ? "Sizes to scale · distances shrunk about 380× to fit"
-                  : "Visual scale · drag to orbit"}
+                  : "Sizes, distances and speeds compressed · drag to orbit"}
           </p>
         </div>
+        <Button
+          type="button"
+          variant={aboutOpen ? "subtle" : "ghost"}
+          size="icon"
+          aria-pressed={aboutOpen}
+          aria-label="About this model"
+          onClick={() => setAboutOpen(!aboutOpen)}
+        >
+          <Info />
+        </Button>
       </header>
 
       {/* The list names planets; in the galaxy view there are none to pick. */}
@@ -191,7 +211,7 @@ export function Hud({ ready }: { ready: boolean }) {
           // keep the column down the left edge.
           className={cn(
             "pointer-events-auto absolute inset-x-0 bottom-[7.5rem] flex-row gap-1.5 overflow-x-auto px-3 pb-1 [scrollbar-width:none] sm:inset-x-auto sm:top-24 sm:bottom-36 sm:left-0 sm:w-44 sm:flex-col sm:justify-center sm:gap-0.5 sm:overflow-visible sm:px-4 sm:pb-0",
-            selected ? "hidden lg:flex" : "flex",
+            selected || aboutOpen ? "hidden lg:flex" : "flex",
           )}
         >
           {BODIES.map((body) => (
@@ -218,7 +238,15 @@ export function Hud({ ready }: { ready: boolean }) {
         </nav>
       ) : null}
 
-      {sgrASelected ? <SgrAPanel /> : selected ? <InfoPanel bodyId={selected.id} /> : null}
+      {aboutOpen ? (
+        <AboutPanel />
+      ) : sgrASelected ? (
+        <SgrAPanel />
+      ) : selected && moonName ? (
+        <MoonPanel parentId={selected.id} name={moonName} />
+      ) : selected ? (
+        <InfoPanel bodyId={selected.id} />
+      ) : null}
 
       {ready && hintVisible && !selectedId && !galaxyView ? (
         <p className="pointer-events-none absolute bottom-[11.25rem] left-1/2 -translate-x-1/2 text-center text-xs whitespace-nowrap text-muted [text-shadow:0_0_6px_var(--color-bg)] sm:bottom-36">
@@ -339,7 +367,7 @@ function YearReadout() {
         ? myr >= 1000
           ? `${(myr / 1000).toFixed(2)} Gyr`
           : `${myr.toFixed(2)} Myr`
-        : `${(orbitTimeRef.current / EARTH.period).toFixed(2)} yr`;
+        : `${(orbitTimeRef.current / EARTH.period).toFixed(2)} Earth yr`;
       if (label !== shown) {
         el.textContent = label;
         shown = label;
@@ -372,7 +400,7 @@ function InfoPanel({ bodyId }: { bodyId: BodyId }) {
   if (!body) return null;
 
   return (
-    <aside className="pointer-events-auto absolute inset-x-3 bottom-[7.5rem] mx-auto max-h-[38vh] max-w-xl overflow-y-auto rounded-2xl bg-surface/95 p-4 shadow-[var(--shadow-border)] backdrop-blur-sm sm:bottom-28 lg:inset-x-auto lg:top-24 lg:right-6 lg:bottom-auto lg:mx-0 lg:max-h-[calc(100dvh-12rem)] lg:w-80 lg:max-w-none lg:rounded-3xl lg:p-5">
+    <aside className={PANEL}>
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-[0.65rem] font-medium tracking-[0.16em] text-muted uppercase">
@@ -392,23 +420,49 @@ function InfoPanel({ bodyId }: { bodyId: BodyId }) {
         </button>
       </div>
       <p className="mt-3 text-sm leading-relaxed text-muted">{body.fact}</p>
-      <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
+      <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
+        {body.realDistanceAu === 0 ? null : (
+          <Stat
+            label="From the Sun"
+            value={`${body.realDistanceAu} AU`}
+            sub={`${Math.round(body.realDistanceAu * 149.6).toLocaleString("en-US")} million km`}
+          />
+        )}
+        {body.realPeriodDays === 0 ? null : (
+          <Stat
+            label="Year"
+            value={
+              body.realPeriodDays > 400
+                ? `${(body.realPeriodDays / 365.25).toFixed(1)} Earth years`
+                : `${Math.round(body.realPeriodDays)} Earth days`
+            }
+          />
+        )}
+        <Stat label="Day" value={body.day} />
         <Stat
-          label="Distance"
-          value={body.realDistanceAu === 0 ? "—" : `${body.realDistanceAu} AU`}
+          label="Diameter"
+          value={formatKm(body.realDiameterKm)}
+          sub={vsEarth(body.realDiameterKm / EARTH.realDiameterKm, body.id, "wide")}
         />
         <Stat
-          label="Period"
+          label="Mass"
           value={
-            body.realPeriodDays === 0
-              ? "—"
-              : body.realPeriodDays > 400
-                ? `${(body.realPeriodDays / 365.25).toFixed(1)} yr`
-                : `${Math.round(body.realPeriodDays)} d`
+            body.id === "earth"
+              ? "5.97 × 10²⁴ kg"
+              : `${formatTimes(body.massEarths)} Earths`
           }
         />
-        <Stat label="Diameter" value={formatKm(body.realDiameterKm)} />
-        <Stat label="Moons" value={body.moons === 0 ? "None" : String(body.moons)} />
+        <Stat
+          label="Gravity"
+          value={`${body.gravity} m/s²`}
+          sub={vsEarth(body.gravity / EARTH.gravity, body.id, "strong")}
+        />
+        <Stat label="Temperature" value={body.temp} />
+        {body.id === "sun" ? (
+          <Stat label="Planets" value="8" />
+        ) : (
+          <Stat label="Moons" value={body.moons === 0 ? "None" : String(body.moons)} />
+        )}
       </dl>
       {body.moons > 10 ? (
         <p className="mt-2 text-[0.65rem] text-subtle">
@@ -419,11 +473,138 @@ function InfoPanel({ bodyId }: { bodyId: BodyId }) {
   );
 }
 
+function MoonPanel({ parentId, name }: { parentId: BodyId; name: string }) {
+  const selectMoon = useSolar((s) => s.selectMoon);
+  const parent = getBody(parentId);
+  const moon = parent.satellites?.find((m) => m.name === name);
+  if (!moon) return null;
+
+  return (
+    <aside className={PANEL}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-[0.65rem] font-medium tracking-[0.16em] text-muted uppercase">
+            Moon of {parent.name}
+          </p>
+          <h2 className="font-display text-3xl leading-tight tracking-tight">
+            {moon.name}
+          </h2>
+        </div>
+        <button
+          type="button"
+          onClick={() => selectMoon(parentId, null)}
+          className="size-9 rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-fg"
+          aria-label={`Back to ${parent.name}`}
+        >
+          ×
+        </button>
+      </div>
+      <p className="mt-3 text-sm leading-relaxed text-muted">{moon.fact}</p>
+      <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
+        <Stat
+          label="Diameter"
+          value={formatKm(moon.realDiameterKm)}
+          sub={vsEarth(moon.realDiameterKm / EARTH.realDiameterKm, "moon", "wide")}
+        />
+        <Stat
+          label={`One lap of ${parent.name}`}
+          value={`${moon.realPeriodDays} Earth days`}
+        />
+      </dl>
+    </aside>
+  );
+}
+
+/** What is and is not to scale, and where the pictures come from. */
+function AboutPanel() {
+  const setAboutOpen = useSolar((s) => s.setAboutOpen);
+  const today = new Date().toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+
+  return (
+    <aside className={PANEL}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-[0.65rem] font-medium tracking-[0.16em] text-muted uppercase">
+            About this model
+          </p>
+          <h2 className="font-display text-3xl leading-tight tracking-tight">
+            What is real here
+          </h2>
+        </div>
+        <button
+          type="button"
+          onClick={() => setAboutOpen(false)}
+          className="size-9 rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-fg"
+          aria-label="Close panel"
+        >
+          ×
+        </button>
+      </div>
+      <dl className="mt-3 space-y-3 text-sm leading-relaxed">
+        <AboutRow term="Positions">
+          The planets start where they really are today, {today}. The shape
+          and direction of each orbit are real too.
+        </AboutRow>
+        <AboutRow term="Speeds">
+          Compressed. Mercury really laps the Sun 680 times for each lap of
+          Neptune; here it is about 26, so the outer planets visibly move.
+          The clock counts Earth’s laps, so it is only a true year for Earth.
+        </AboutRow>
+        <AboutRow term="Sizes and distances">
+          Orrery mode shrinks the gaps and swells the planets so both fit on
+          a screen. True size keeps the planets and the Sun in proportion and
+          shrinks only the distances, about 380 times.
+        </AboutRow>
+        <AboutRow term="Surfaces">
+          Earth, Mars, Jupiter, Mercury and the Moon use NASA photographs.
+          The rest are painted in code.
+        </AboutRow>
+        <AboutRow term="Moons">
+          Seven of the largest are shown. Counts are as of {MOONS_AS_OF}.
+        </AboutRow>
+      </dl>
+      <p className="mt-4 text-[0.65rem] leading-relaxed text-subtle">
+        Imagery: NASA, JPL, USGS, Johns Hopkins APL, Space Science Institute.
+        NASA does not endorse this site.
+      </p>
+    </aside>
+  );
+}
+
+function AboutRow({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-[0.65rem] tracking-[0.12em] text-subtle uppercase">
+        {term}
+      </dt>
+      <dd className="mt-0.5 text-muted">{children}</dd>
+    </div>
+  );
+}
+
+/** A ratio to Earth, with only as many digits as mean anything. */
+function formatTimes(x: number) {
+  if (x >= 1000) return Math.round(x).toLocaleString("en-US");
+  if (x >= 10) return x.toFixed(0);
+  if (x >= 1) return x.toFixed(1);
+  return x.toFixed(x < 0.1 ? 3 : 2);
+}
+
+function vsEarth(ratio: number, id: string, word: "wide" | "strong") {
+  if (id === "earth") return undefined;
+  const tail = word === "wide" ? "as wide as Earth" : "Earth’s";
+  return `${formatTimes(ratio)} × ${tail}`;
+}
+
 function SgrAPanel() {
   const selectSgrA = useSolar((s) => s.selectSgrA);
 
   return (
-    <aside className="pointer-events-auto absolute inset-x-3 bottom-[7.5rem] mx-auto max-h-[38vh] max-w-xl overflow-y-auto rounded-2xl bg-surface/95 p-4 shadow-[var(--shadow-border)] backdrop-blur-sm sm:bottom-28 lg:inset-x-auto lg:top-24 lg:right-6 lg:bottom-auto lg:mx-0 lg:max-h-[calc(100dvh-12rem)] lg:w-80 lg:max-w-none lg:rounded-3xl lg:p-5">
+    <aside className={PANEL}>
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-[0.65rem] font-medium tracking-[0.16em] text-muted uppercase">
@@ -458,13 +639,23 @@ function SgrAPanel() {
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({
+  label,
+  value,
+  sub,
+}: {
+  label: string;
+  value: string;
+  /** A second, quieter line: the same fact in everyday terms. */
+  sub?: string;
+}) {
   return (
     <div className="rounded-xl bg-bg/50 px-3 py-2">
       <dt className="text-[0.65rem] tracking-[0.12em] text-subtle uppercase">
         {label}
       </dt>
       <dd className="mt-0.5 tabular-nums">{value}</dd>
+      {sub ? <dd className="text-xs text-muted tabular-nums">{sub}</dd> : null}
     </div>
   );
 }

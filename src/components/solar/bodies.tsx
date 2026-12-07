@@ -418,13 +418,45 @@ function Satellite({
   const tex = real ?? painted;
   const radius = satRadius(parent, sat, scaleMode);
   const orbit = satOrbit(parent, sat, scaleMode);
+  const selectMoon = useSolar((s) => s.selectMoon);
+  const parentSelected = useSolar((s) => s.selectedId === parent.id);
+  const active = useSolar((s) => s.moonName === sat.name && s.selectedId === parent.id);
+  const showLabels = useSolar((s) => s.showLabels);
+  const pick = usePick(() => selectMoon(parent.id, sat.name));
+  // Counter-clockwise seen from the north, like the planets. Triton is the
+  // one large moon that really does go the other way.
+  const dir = sat.name === "Triton" ? 1 : -1;
   useFrame(() => {
     if (!ref.current) return;
     const a = (simTimeRef.current / sat.period) * Math.PI * 2 + sat.phase;
-    ref.current.position.set(Math.cos(a) * orbit, 0, Math.sin(a) * orbit);
+    ref.current.position.set(Math.cos(a) * orbit, 0, dir * Math.sin(a) * orbit);
   }, FRAME.bodies);
   return (
-    <mesh ref={ref}>
+    <mesh ref={ref} {...pick}>
+      {/* Named only while its planet is selected; from the wide shot seven
+          more labels would bury the planets. */}
+      {parentSelected && showLabels ? (
+        <Html
+          position={[0, radius * 1.5, 0]}
+          center
+          style={{ pointerEvents: "none" }}
+          zIndexRange={[20, 0]}
+        >
+          <div className="planet-label-anchor">
+            <button
+              type="button"
+              className="planet-label"
+              data-active={active}
+              onClick={(e) => {
+                e.stopPropagation();
+                selectMoon(parent.id, active ? null : sat.name);
+              }}
+            >
+              {sat.name}
+            </button>
+          </div>
+        </Html>
+      ) : null}
       <sphereGeometry args={[radius, 32, 24]} />
       <meshStandardMaterial
         key={tex ? "mapped" : "flat"}

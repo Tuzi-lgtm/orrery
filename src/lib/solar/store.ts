@@ -5,6 +5,9 @@ export interface SolarState {
   paused: boolean;
   speed: number;
   selectedId: BodyId | null;
+  /** A moon of the selected planet whose panel is open, by name. */
+  moonName: string | null;
+  aboutOpen: boolean;
   focusGen: number;
   showTrails: boolean;
   showLabels: boolean;
@@ -18,6 +21,8 @@ export interface SolarState {
   setPaused: (value: boolean) => void;
   setSpeed: (value: number) => void;
   select: (id: BodyId | null) => void;
+  selectMoon: (parent: BodyId, name: string | null) => void;
+  setAboutOpen: (value: boolean) => void;
   setShowTrails: (value: boolean) => void;
   setShowLabels: (value: boolean) => void;
   setShowWorldList: (value: boolean) => void;
@@ -42,12 +47,34 @@ export const useSolar = create<SolarState>((set) => ({
   muted: true,
   galaxyView: false,
   sgrASelected: false,
+  moonName: null,
+  aboutOpen: false,
   togglePause: () => set((s) => ({ paused: !s.paused })),
   setPaused: (paused) => set({ paused }),
   setSpeed: (speed) => set({ speed }),
+  // Opens a moon's panel. The camera stays on the parent planet: the moons
+  // are a few pixels across and whip round in seconds, so flying to one
+  // would be a chase, not a look.
+  selectMoon: (parent, moonName) =>
+    set((s) => ({
+      moonName,
+      aboutOpen: false,
+      hintVisible: false,
+      ...(s.selectedId === parent
+        ? {}
+        : {
+            selectedId: parent,
+            galaxyView: false,
+            sgrASelected: false,
+            focusGen: s.focusGen + 1,
+          }),
+    })),
+  setAboutOpen: (aboutOpen) => set({ aboutOpen }),
   select: (selectedId) =>
     set((s) => ({
       selectedId,
+      moonName: null,
+      aboutOpen: false,
       galaxyView: false,
       sgrASelected: false,
       focusGen: s.focusGen + 1,
@@ -59,6 +86,7 @@ export const useSolar = create<SolarState>((set) => ({
   setScaleMode: (scaleMode) =>
     set((s) => ({
       scaleMode,
+      moonName: null,
       galaxyView: false,
       sgrASelected: false,
       selectedId: null,
@@ -69,6 +97,7 @@ export const useSolar = create<SolarState>((set) => ({
   setGalaxyView: (galaxyView) =>
     set((s) => ({
       galaxyView,
+      moonName: null,
       sgrASelected: false,
       selectedId: galaxyView ? null : s.selectedId,
       focusGen: s.focusGen + 1,
@@ -77,6 +106,7 @@ export const useSolar = create<SolarState>((set) => ({
   selectSgrA: (sgrASelected) =>
     set((s) => ({
       sgrASelected,
+      moonName: null,
       selectedId: null,
       galaxyView: true,
       focusGen: s.focusGen + 1,
