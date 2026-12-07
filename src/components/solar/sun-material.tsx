@@ -30,25 +30,32 @@ const vertex = /* glsl */ `
  * the surface shader, which lights them up, and the prominences, which rise
  * from them. In two belts either side of the equator, as on the real Sun.
  */
-export const ACTIVE_REGIONS: [number, number, number][] = [
-  [28, 20],
-  [22, 62],
-  [18, 205],
-  [-24, 118],
-  [-20, 160],
-  [-27, 300],
-  [14, 268],
-  [-16, 30],
-].map(([lat, lon]) => {
-  const la = (lat! * Math.PI) / 180;
-  const lo = (lon! * Math.PI) / 180;
-  return [Math.cos(la) * Math.cos(lo), Math.sin(la), Math.cos(la) * Math.sin(lo)];
-});
+const REGION_COUNT = 20;
+
+export const ACTIVE_REGIONS: [number, number, number][] = (() => {
+  // Deterministic, so the Sun looks the same on every visit.
+  let seed = 90210;
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const out: [number, number, number][] = [];
+  for (let i = 0; i < REGION_COUNT; i++) {
+    // Two belts, 8 to 34 degrees either side of the equator, all the way
+    // round. Spread evenly in longitude with some jitter so they clump a
+    // little, as real regions do, without piling up.
+    const north = i % 2 === 0;
+    const lat = ((8 + rnd() * 26) * (north ? 1 : -1) * Math.PI) / 180;
+    const lon = ((i + rnd() * 0.9) / REGION_COUNT) * Math.PI * 2;
+    out.push([Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon)]);
+  }
+  return out;
+})();
 
 const fragment = /* glsl */ `
   uniform float uTime;
   uniform float uGain;
-  uniform vec3 uRegions[8];
+  uniform vec3 uRegions[20];
   varying vec3 vPos;
   varying vec3 vNormalV;
   varying vec3 vViewV;
@@ -113,55 +120,64 @@ const fragment = /* glsl */ `
     // Swirl: bend the sampling point by a slow vector field, so the mottling
     // curls instead of sitting in round blobs.
     vec3 warp = vec3(
-      fbm(p * 2.1 + vec3(0.0, t * 0.012, 0.0)),
-      fbm(p * 2.1 + vec3(7.3, 0.0, -t * 0.01)),
-      fbm(p * 2.1 + vec3(13.1, t * 0.008, 4.2))
+      fbm(p * 4.4 + vec3(0.0, t * 0.012, 0.0)),
+      fbm(p * 4.4 + vec3(7.3, 0.0, -t * 0.01)),
+      fbm(p * 4.4 + vec3(13.1, t * 0.008, 4.2))
     );
-    vec3 q = p + (warp - 0.5) * 0.6;
+    vec3 q = p + (warp - 0.5) * 0.3;
 
-    float mottle = fbm(q * 5.5 + t * 0.015);
-    float fine = fbm(q * 21.0 - t * 0.03);
-    float channels = ridged(q * 3.6 + 2.0);
-    float speck = pow(fbm(q * 38.0 + t * 0.05), 5.0);
+    // Feature sizes are set against the reference: its mottling is a few
+    // percent of the disc across, its dark channels a little longer.
+    float mottle = fbm(q * 13.0 + t * 0.015);
+    float fine = fbm(q * 46.0 - t * 0.03);
+    float channels = ridged(q * 8.5 + 2.0);
+    float speck = pow(fbm(q * 80.0 + t * 0.05), 5.0);
+    // One sample shared by every region's core, rather than one each.
+    float knots = pow(fbm(q * 60.0), 1.6);
 
-    float I = 0.15 + 0.7 * pow(mottle, 1.5) + 0.26 * fine * mottle + 2.6 * speck;
+    float I = 0.11 + 0.7 * pow(mottle, 1.6) + 0.26 * fine * mottle + 2.6 * speck;
     // Dark filament channels threading the quiet surface.
-    I *= 1.0 - 0.55 * smoothstep(0.5, 0.86, channels);
+    I *= 1.0 - 0.66 * smoothstep(0.46, 0.84, channels);
 
     // Active regions: a knotted bright core, and fine loops fanning out.
     float core = 0.0;
     float fans = 0.0;
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 20; i++) {
       vec3 c = uRegions[i];
-      float fi = float(i);
       float cd = dot(p, c);
+      // Nothing from a region reaches further than about 30 degrees, so
+      // skip the rest of the Sun. This is most of the cost of the shader.
+      if (cd < 0.86) continue;
+      float fi = float(i);
       float d = acos(clamp(cd, -1.0, 1.0));
-      float size = 0.13 + 0.07 * fract(fi * 0.618 + 0.3);
+      // Small, and of mixed sizes: a few big groups among many minor ones.
+      float pick = fract(fi * 0.618 + 0.3);
+      float size = 0.055 + 0.085 * pick;
       // Each region breathes on its own slow clock.
-      float life = 0.65 + 0.35 * sin(t * 0.05 + fi * 2.4);
-      float knot = exp(-(d * d) / (size * size * 0.16));
-      core += knot * (0.25 + 1.6 * pow(fbm(q * 30.0 + fi * 5.0), 1.6)) * life;
+      float life = 0.6 + 0.4 * sin(t * 0.05 + fi * 2.4);
+      float knot = exp(-(d * d) / (size * size * 0.2));
+      core += knot * (0.5 + 2.2 * knots) * life;
 
       // Direction round the region, as a unit vector in its tangent plane,
-      // so the streaks have no seam where an angle would wrap.
-      // Taken from the warped point, and wound further round the region the
-      // farther out it goes: field lines arch and curl, they do not run
-      // straight. Straight, they read as a star-burst lens flare.
+      // so the streaks have no seam where an angle would wrap. Taken from
+      // the warped point and wound further round the farther out it goes:
+      // field lines arch and curl, they do not run straight.
       vec3 radial = normalize(q - c * dot(q, c) + 1e-5);
       vec3 ax = normalize(cross(c, vec3(0.31, 0.87, 0.38)));
       vec3 ay = cross(c, ax);
       vec2 dir = vec2(dot(radial, ax), dot(radial, ay));
-      float wind = d * (fract(fi * 0.37) > 0.5 ? 3.2 : -3.2);
+      float wind = (d / size) * (fract(fi * 0.37) > 0.5 ? 0.42 : -0.42);
       dir = vec2(dir.x * cos(wind) - dir.y * sin(wind), dir.x * sin(wind) + dir.y * cos(wind));
-      float streak = noise(vec3(dir * 6.0, fi * 3.7 + d * 2.5));
-      float hair = noise(vec3(dir * 21.0, fi * 9.1 + d * 6.0 - t * 0.04));
-      float lines = pow(streak, 2.6) * (0.4 + 1.2 * hair * hair);
+      // Combed: many fine lines side by side.
+      float streak = noise(vec3(dir * 9.0, fi * 3.7 + d * 6.0));
+      float hair = noise(vec3(dir * 30.0, fi * 9.1 + d * 14.0 - t * 0.04));
+      float lines = pow(streak, 1.5) * (0.3 + 1.5 * hair * hair);
       // Loops leave a region in a few sheaves, not all the way round.
-      float sheaf = smoothstep(0.3, 0.62, noise(vec3(dir * 1.6, fi * 5.3)));
-      float reach = exp(-d / (size * 2.3)) * smoothstep(0.0, size * 0.3, d);
+      float sheaf = smoothstep(0.22, 0.52, noise(vec3(dir * 1.7, fi * 5.3)));
+      float reach = exp(-d / (size * 2.4)) * smoothstep(0.0, size * 0.35, d);
       fans += lines * sheaf * reach * life;
     }
-    I += core * 2.7 + fans * 5.5;
+    I += core * 3.4 + fans * 8.5;
 
     // Limb BRIGHTENING, the opposite of visible light: at the edge the line
     // of sight runs through more of the thin hot gas, so the rim glows.
@@ -314,8 +330,8 @@ const ARC_VERT = /* glsl */ `
     // so the rope of gas never holds one clean curve.
     float top = sin(3.14159265 * uv.x);
     float sway = sin(uv.x * 11.0 + uTime * 0.5 + uSeed) + 0.6 * sin(uv.x * 23.0 - uTime * 0.8 + uSeed * 2.0);
-    p += normal * sway * 0.02 * top * uGrow;
-    p *= 1.0 + 0.025 * sin(uv.x * 7.0 - uTime * 0.35 + uSeed) * top * uGrow;
+    p += normal * sway * 0.007 * top * uGrow;
+    p *= 1.0 + 0.01 * sin(uv.x * 7.0 - uTime * 0.35 + uSeed) * top * uGrow;
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     vNormalV = normalize(normalMatrix * normal);
     vViewV = normalize(-mv.xyz);
@@ -389,14 +405,14 @@ function mulberry(seed: number) {
 
 const ARCS: Arc[] = (() => {
   const rnd = mulberry(20261206);
-  return Array.from({ length: 8 }, (_, i) => ({
-    spread: 0.3 + rnd() * 0.45,
-    height: 0.22 + rnd() ** 1.3 * 0.7,
+  return Array.from({ length: 28 }, (_, i) => ({
+    spread: 0.12 + rnd() * 0.2,
+    height: 0.09 + rnd() ** 1.4 * 0.3,
     lean: (rnd() - 0.5) * 0.7,
-    thick: 0.013 + rnd() * 0.012,
-    period: 26 + rnd() * 30,
+    thick: 0.007 + rnd() * 0.007,
+    period: 20 + rnd() * 26,
     offset: rnd() * 60,
-    erupts: i % 3 === 0 ? 1 : 0,
+    erupts: i % 4 === 0 ? 1 : 0,
     seed: rnd() * 100,
   }));
 })();
@@ -420,8 +436,6 @@ function arcCurve(arc: Arc) {
 const STRANDS = [
   { height: 1, lean: 0, thick: 1, spread: 1 },
   { height: 0.82, lean: 0.35, thick: 0.75, spread: 0.9 },
-  { height: 0.64, lean: -0.3, thick: 0.85, spread: 1.08 },
-  { height: 1.12, lean: -0.15, thick: 0.55, spread: 0.96 },
 ];
 
 function arcMaterial(seed: number, soft: number, gain: number) {
@@ -456,14 +470,14 @@ function Prominence({ arc, index }: { arc: Arc; index: number }) {
         spread: arc.spread * k.spread,
       });
       return {
-        core: new TubeGeometry(curve, 80, arc.thick * k.thick, 10, false),
-        halo: new TubeGeometry(curve, 56, arc.thick * k.thick * 3.6, 10, false),
+        core: new TubeGeometry(curve, 48, arc.thick * k.thick, 6, false),
+        halo: new TubeGeometry(curve, 36, arc.thick * k.thick * 3.6, 6, false),
       };
     });
     return {
       strands,
-      core: arcMaterial(arc.seed, 1.8, 1.4),
-      halo: arcMaterial(arc.seed, 3.0, 0.22),
+      core: arcMaterial(arc.seed, 1.8, 1.9),
+      halo: arcMaterial(arc.seed, 3.0, 0.4),
     };
   }, [arc]);
   useEffect(
@@ -488,6 +502,7 @@ function Prominence({ arc, index }: { arc: Arc; index: number }) {
     if (n !== cycle.current) {
       cycle.current = n;
       const rnd = mulberry(index * 7919 + n * 104729 + 17);
+      // (index is folded in so two loops rarely pick the same region.)
       // Rooted in an active region, since that is where the gas comes from,
       // and turned to a random heading about it.
       const region = ACTIVE_REGIONS[Math.floor(rnd() * ACTIVE_REGIONS.length)]!;
@@ -500,7 +515,7 @@ function Prominence({ arc, index }: { arc: Arc; index: number }) {
     // and fly outward, thinning as it goes.
     const rise = smooth(0, 0.3, t);
     const end = smooth(0.66, 1, t);
-    const grow = arc.erupts ? rise + end * end * 2.2 : rise * (1 - end * 0.85);
+    const grow = arc.erupts ? rise + end * end * 1.1 : rise * (1 - end * 0.85);
     const alpha = smooth(0, 0.12, t) * (1 - smooth(arc.erupts ? 0.7 : 0.8, 1, t));
     for (const m of [built.core, built.halo]) {
       m.uniforms.uTime.value = time;
