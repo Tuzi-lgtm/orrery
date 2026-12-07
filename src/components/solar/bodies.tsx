@@ -184,33 +184,39 @@ export function Planet({ body }: { body: BodyDef }) {
 
   return (
     <group ref={group}>
-      <group ref={spin} rotation={[0, 0, body.tilt]}>
-        <mesh {...pick}>
-          <sphereGeometry args={[radius, 96, 64]} />
-          <PlanetMaterial
-            map={tex}
-            fallbackColor={body.color}
-            bumpMap={rocky ? bump : null}
-            bumpScale={rocky ? 0.055 : 0}
-            roughness={rocky ? 0.82 : 0.48}
-            gas={body.kind === "gas-giant" || body.kind === "ice-giant"}
-            atmosphere={body.id === "earth"}
-            refDist={bodyOrbit(EARTH, scaleMode)}
-          />
-        </mesh>
-        {body.id === "earth" && cloudTex ? (
-          <mesh>
-            <sphereGeometry args={[radius * 1.018, 64, 48]} />
-            <meshStandardMaterial
-              map={cloudTex}
-              transparent
-              opacity={0.28}
-              depthWrite={false}
-              roughness={1}
+      {/* Tilt on the outer group, spin on the inner one. With both on one
+          group three applies the tilt first and the spin second, so the
+          tilted axis itself was carried round the vertical: Saturn's rings
+          tumbled like a spun coin and Uranus's sideways pole swept a circle. */}
+      <group rotation={[0, 0, body.tilt]}>
+        <group ref={spin}>
+          <mesh {...pick}>
+            <sphereGeometry args={[radius, 96, 64]} />
+            <PlanetMaterial
+              map={tex}
+              fallbackColor={body.color}
+              bumpMap={rocky ? bump : null}
+              bumpScale={rocky ? 0.055 : 0}
+              roughness={rocky ? 0.82 : 0.48}
+              gas={body.kind === "gas-giant" || body.kind === "ice-giant"}
+              atmosphere={body.id === "earth"}
+              refDist={bodyOrbit(EARTH, scaleMode)}
             />
           </mesh>
-        ) : null}
-        {body.rings ? <PlanetRings body={body} radius={radius} /> : null}
+          {body.id === "earth" && cloudTex ? (
+            <mesh>
+              <sphereGeometry args={[radius * 1.018, 64, 48]} />
+              <meshStandardMaterial
+                map={cloudTex}
+                transparent
+                opacity={0.28}
+                depthWrite={false}
+                roughness={1}
+              />
+            </mesh>
+          ) : null}
+          {body.rings ? <PlanetRings body={body} radius={radius} /> : null}
+        </group>
       </group>
       {body.satellites?.map((sat) => (
         <Satellite key={sat.name} parent={body} sat={sat} />
