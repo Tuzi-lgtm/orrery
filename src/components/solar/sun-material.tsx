@@ -124,9 +124,9 @@ const fragment = /* glsl */ `
     float channels = ridged(q * 3.6 + 2.0);
     float speck = pow(fbm(q * 38.0 + t * 0.05), 5.0);
 
-    float I = 0.07 + 0.62 * pow(mottle, 1.7) + 0.22 * fine * mottle + 2.2 * speck;
+    float I = 0.15 + 0.7 * pow(mottle, 1.5) + 0.26 * fine * mottle + 2.6 * speck;
     // Dark filament channels threading the quiet surface.
-    I *= 1.0 - 0.62 * smoothstep(0.5, 0.86, channels);
+    I *= 1.0 - 0.55 * smoothstep(0.5, 0.86, channels);
 
     // Active regions: a knotted bright core, and fine loops fanning out.
     float core = 0.0;
@@ -170,7 +170,7 @@ const fragment = /* glsl */ `
     I += 0.9 * pow(1.0 - mu, 5.0);
 
     // One hue. Dark amber through gold, running pale only at the very top.
-    vec3 col = vec3(1.0, 0.36, 0.014) * I;
+    vec3 col = vec3(1.0, 0.33, 0.012) * I;
     col += vec3(0.9, 0.7, 0.3) * max(I - 1.6, 0.0) * 0.5;
 
     gl_FragColor = vec4(col * uGain, 1.0);
@@ -182,7 +182,7 @@ export function SunMaterial() {
   const uniforms = useMemo(
     () => ({
       uTime: { value: 0 },
-      uGain: { value: 0.62 },
+      uGain: { value: 0.95 },
       uRegions: { value: ACTIVE_REGIONS.map((r) => new Vector3(...r)) },
     }),
     [],
@@ -254,7 +254,7 @@ const CORONA_FRAG = /* glsl */ `
     float haze = exp(-h * 8.0) * 0.9 + exp(-h * 3.0) * 0.06;
     float edge = 1.0 - smoothstep(uExtent * 0.6, uExtent, r);
     float glow = haze * uneven * streaks * edge;
-    gl_FragColor = vec4(vec3(1.0, 0.36, 0.014) * glow * 0.5, 1.0);
+    gl_FragColor = vec4(vec3(1.0, 0.36, 0.014) * glow * 0.85, 1.0);
   }
 `;
 
@@ -462,7 +462,7 @@ function Prominence({ arc, index }: { arc: Arc; index: number }) {
     });
     return {
       strands,
-      core: arcMaterial(arc.seed, 1.8, 1.0),
+      core: arcMaterial(arc.seed, 1.8, 1.4),
       halo: arcMaterial(arc.seed, 3.0, 0.22),
     };
   }, [arc]);

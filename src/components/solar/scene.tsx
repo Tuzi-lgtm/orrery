@@ -121,7 +121,7 @@ export function Scene() {
           <Bloom
             luminanceThreshold={sgrASelected ? 0.8 : galaxyView ? 0.82 : 1.0}
             mipmapBlur
-            intensity={sgrASelected ? 0.5 : galaxyView ? 0.55 : 0.5}
+            intensity={sgrASelected ? 0.5 : galaxyView ? 0.55 : 0.68}
             radius={0.85}
           />
           {/* The composer renders to a linear target, so nothing was tone
