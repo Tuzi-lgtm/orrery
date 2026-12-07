@@ -3,11 +3,12 @@ import { useEffect, useMemo, useRef } from "react";
 import {
   AdditiveBlending,
   CatmullRomCurve3,
-  Euler,
   ShaderMaterial,
+  Quaternion,
   TubeGeometry,
   Vector3,
   type Group,
+  type Mesh,
 } from "three";
 import { simTimeRef } from "@/lib/solar/store";
 
@@ -24,9 +25,30 @@ const vertex = /* glsl */ `
   }
 `;
 
+/**
+ * Where the Sun's active regions sit, as directions on a unit Sun. Shared by
+ * the surface shader, which lights them up, and the prominences, which rise
+ * from them. In two belts either side of the equator, as on the real Sun.
+ */
+export const ACTIVE_REGIONS: [number, number, number][] = [
+  [28, 20],
+  [22, 62],
+  [18, 205],
+  [-24, 118],
+  [-20, 160],
+  [-27, 300],
+  [14, 268],
+  [-16, 30],
+].map(([lat, lon]) => {
+  const la = (lat! * Math.PI) / 180;
+  const lo = (lon! * Math.PI) / 180;
+  return [Math.cos(la) * Math.cos(lo), Math.sin(la), Math.cos(la) * Math.sin(lo)];
+});
+
 const fragment = /* glsl */ `
   uniform float uTime;
   uniform float uGain;
+  uniform vec3 uRegions[8];
   varying vec3 vPos;
   varying vec3 vNormalV;
   varying vec3 vViewV;
@@ -67,46 +89,89 @@ const fragment = /* glsl */ `
     return v;
   }
 
+  // Sharp-crested noise: thin bright ridges, used inverted for dark channels.
+  float ridged(vec3 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      float n = 1.0 - abs(noise(p) * 2.0 - 1.0);
+      v += a * n * n;
+      p = p * 2.1 + 0.37;
+      a *= 0.5;
+    }
+    return v;
+  }
+
   void main() {
     vec3 p = normalize(vPos);
     float t = uTime;
 
-    vec3 flow = vec3(t * 0.11, t * 0.045, -t * 0.07);
-    float warp = fbm(p * 3.1 + flow * 0.35);
-    vec3 q = p + warp * 0.32;
+    // This is the Sun as an extreme-ultraviolet telescope sees it, not as
+    // the eye does: a dark, churning disc, with the light coming from a few
+    // active regions and the loops of gas that fan out of them.
 
-    float granule = fbm(q * 13.5 + flow);
-    float fine = fbm(q * 34.0 - flow * 1.3);
-    float cell = fbm(p * 5.2 + vec3(t * 0.06, -t * 0.04, t * 0.03));
-    float spots = fbm(p * 2.15 + vec3(t * 0.018, t * 0.01, -t * 0.012));
-    float spotCore = max(0.0, spots - 0.72) * 3.2;
+    // Swirl: bend the sampling point by a slow vector field, so the mottling
+    // curls instead of sitting in round blobs.
+    vec3 warp = vec3(
+      fbm(p * 2.1 + vec3(0.0, t * 0.012, 0.0)),
+      fbm(p * 2.1 + vec3(7.3, 0.0, -t * 0.01)),
+      fbm(p * 2.1 + vec3(13.1, t * 0.008, 4.2))
+    );
+    vec3 q = p + (warp - 0.5) * 0.6;
 
-    float heat = 0.72 + (granule - 0.5) * 0.34 + (fine - 0.5) * 0.16 + (cell - 0.5) * 0.06 - spotCore * 0.7;
-    heat = clamp(heat, 0.16, 1.0);
+    float mottle = fbm(q * 5.5 + t * 0.015);
+    float fine = fbm(q * 21.0 - t * 0.03);
+    float channels = ridged(q * 3.6 + 2.0);
+    float speck = pow(fbm(q * 38.0 + t * 0.05), 5.0);
 
-    // Temperature ramp: dark lanes between granules run deep orange, the
-    // granule tops run to a warm white. The old version multiplied a similar
-    // ramp by a (2.8, 2.25, 1.35) tint, which clipped red and green on every
-    // pixel and left a flat lemon disc.
-    // Same fire as the prominences: deep orange gas, running to a warm
-    // white only on the hottest granule tops. Graded paler than them, the
-    // disc looked like a cream ball with flames stuck on.
-    vec3 lane = vec3(0.62, 0.13, 0.015);
-    vec3 body = vec3(1.0, 0.36, 0.05);
-    vec3 top = vec3(1.0, 0.74, 0.34);
-    vec3 col = mix(lane, body, smoothstep(0.52, 0.76, heat));
-    col = mix(col, top, smoothstep(0.74, 0.9, heat));
-    // The hottest cells go past white, so they bloom the way the bright
-    // knots in the arcs do. Kept to small patches: a whole disc at this
-    // level tone-maps to cream.
-    col *= 1.0 + 2.2 * smoothstep(0.76, 0.92, heat);
+    float I = 0.07 + 0.62 * pow(mottle, 1.7) + 0.22 * fine * mottle + 2.2 * speck;
+    // Dark filament channels threading the quiet surface.
+    I *= 1.0 - 0.62 * smoothstep(0.5, 0.86, channels);
 
-    // Limb darkening. We see deeper, hotter gas at the centre of the disc
-    // than at the edge, so the edge is dimmer and redder. This is what makes
-    // a star read as a sphere rather than a sticker.
+    // Active regions: a knotted bright core, and fine loops fanning out.
+    float core = 0.0;
+    float fans = 0.0;
+    for (int i = 0; i < 8; i++) {
+      vec3 c = uRegions[i];
+      float fi = float(i);
+      float cd = dot(p, c);
+      float d = acos(clamp(cd, -1.0, 1.0));
+      float size = 0.13 + 0.07 * fract(fi * 0.618 + 0.3);
+      // Each region breathes on its own slow clock.
+      float life = 0.65 + 0.35 * sin(t * 0.05 + fi * 2.4);
+      float knot = exp(-(d * d) / (size * size * 0.16));
+      core += knot * (0.25 + 1.6 * pow(fbm(q * 30.0 + fi * 5.0), 1.6)) * life;
+
+      // Direction round the region, as a unit vector in its tangent plane,
+      // so the streaks have no seam where an angle would wrap.
+      // Taken from the warped point, and wound further round the region the
+      // farther out it goes: field lines arch and curl, they do not run
+      // straight. Straight, they read as a star-burst lens flare.
+      vec3 radial = normalize(q - c * dot(q, c) + 1e-5);
+      vec3 ax = normalize(cross(c, vec3(0.31, 0.87, 0.38)));
+      vec3 ay = cross(c, ax);
+      vec2 dir = vec2(dot(radial, ax), dot(radial, ay));
+      float wind = d * (fract(fi * 0.37) > 0.5 ? 3.2 : -3.2);
+      dir = vec2(dir.x * cos(wind) - dir.y * sin(wind), dir.x * sin(wind) + dir.y * cos(wind));
+      float streak = noise(vec3(dir * 6.0, fi * 3.7 + d * 2.5));
+      float hair = noise(vec3(dir * 21.0, fi * 9.1 + d * 6.0 - t * 0.04));
+      float lines = pow(streak, 2.6) * (0.4 + 1.2 * hair * hair);
+      // Loops leave a region in a few sheaves, not all the way round.
+      float sheaf = smoothstep(0.3, 0.62, noise(vec3(dir * 1.6, fi * 5.3)));
+      float reach = exp(-d / (size * 2.3)) * smoothstep(0.0, size * 0.3, d);
+      fans += lines * sheaf * reach * life;
+    }
+    I += core * 2.7 + fans * 5.5;
+
+    // Limb BRIGHTENING, the opposite of visible light: at the edge the line
+    // of sight runs through more of the thin hot gas, so the rim glows.
     float mu = clamp(dot(normalize(vNormalV), normalize(vViewV)), 0.0, 1.0);
-    vec3 limb = vec3(pow(mu, 0.28), pow(mu, 0.52), pow(mu, 0.9));
-    col *= mix(vec3(0.3, 0.1, 0.03), vec3(1.0), limb);
+    I *= 1.0 + 0.5 * pow(1.0 - mu, 2.0);
+    I += 0.9 * pow(1.0 - mu, 5.0);
+
+    // One hue. Dark amber through gold, running pale only at the very top.
+    vec3 col = vec3(1.0, 0.36, 0.014) * I;
+    col += vec3(0.9, 0.7, 0.3) * max(I - 1.6, 0.0) * 0.5;
 
     gl_FragColor = vec4(col * uGain, 1.0);
   }
@@ -117,15 +182,14 @@ export function SunMaterial() {
   const uniforms = useMemo(
     () => ({
       uTime: { value: 0 },
-      // Above 1 on purpose: the frame is tone mapped, so the centre of the
-      // disc rolls off to white while the limb keeps its colour.
-      uGain: { value: 2.05 },
+      uGain: { value: 0.62 },
+      uRegions: { value: ACTIVE_REGIONS.map((r) => new Vector3(...r)) },
     }),
     [],
   );
 
-  // Photosphere churn runs on sim time so pause freezes the surface and the
-  // speed control drives it, matching orbits and spin. Same rate at 1x.
+  // Surface churn runs on sim time so pause freezes it and the speed control
+  // drives it, matching orbits and spin.
   useFrame(() => {
     if (ref.current) ref.current.uniforms.uTime.value = simTimeRef.current;
   });
@@ -138,6 +202,97 @@ export function SunMaterial() {
       uniforms={uniforms}
       toneMapped={false}
     />
+  );
+}
+
+const CORONA_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const CORONA_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uExtent;
+  varying vec2 vUv;
+
+  float hash(vec3 p) {
+    p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.23));
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+  }
+  float noise(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    vec3 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(mix(hash(i), hash(i + vec3(1.0, 0.0, 0.0)), u.x),
+          mix(hash(i + vec3(0.0, 1.0, 0.0)), hash(i + vec3(1.0, 1.0, 0.0)), u.x), u.y),
+      mix(mix(hash(i + vec3(0.0, 0.0, 1.0)), hash(i + vec3(1.0, 0.0, 1.0)), u.x),
+          mix(hash(i + vec3(0.0, 1.0, 1.0)), hash(i + vec3(1.0, 1.0, 1.0)), u.x), u.y),
+      u.z);
+  }
+
+  void main() {
+    // Radius in units of the Sun's radius; the edge of the disc is r = 1.
+    vec2 p = (vUv - 0.5) * 2.0 * uExtent;
+    float r = length(p);
+    if (r < 0.96 || r > uExtent) discard;
+    vec2 dir = p / r;
+    float h = r - 1.0;
+    // A haze that hugs the limb and is gone within half a radius. Lumpy
+    // round the disc, and drifting, so it never sits as an even halo.
+    float uneven = 0.35 + 1.3 * noise(vec3(dir * 1.7, uTime * 0.02));
+    uneven *= 0.7 + 0.6 * noise(vec3(dir * 4.3, 3.0 - uTime * 0.03));
+    // Faint radial streaks that crawl outward. Kept well under the haze:
+    // drawn any stronger they read as painted rays.
+    float streak = noise(vec3(dir * 15.0, h * 1.2 - uTime * 0.06));
+    float hair = noise(vec3(dir * 37.0, h * 2.5 - uTime * 0.09));
+    float streaks = 0.9 + 0.14 * streak * streak + 0.08 * hair;
+    float haze = exp(-h * 8.0) * 0.9 + exp(-h * 3.0) * 0.06;
+    float edge = 1.0 - smoothstep(uExtent * 0.6, uExtent, r);
+    float glow = haze * uneven * streaks * edge;
+    gl_FragColor = vec4(vec3(1.0, 0.36, 0.014) * glow * 0.5, 1.0);
+  }
+`;
+
+/**
+ * The corona, as a camera-facing card: a lumpy amber haze close to the limb.
+ * Mount inside the Sun's spinning group; it turns itself to face the camera.
+ */
+export function Corona({ radius }: { radius: number }) {
+  const mesh = useRef<Mesh>(null);
+  const mat = useRef<ShaderMaterial>(null);
+  const extent = 2.6;
+  const uniforms = useMemo(
+    () => ({ uTime: { value: 0 }, uExtent: { value: extent } }),
+    [],
+  );
+
+  useFrame(({ camera }) => {
+    const m = mesh.current;
+    if (!m?.parent) return;
+    // The parent group spins with the Sun, so undo that before facing the
+    // camera.
+    m.parent.getWorldQuaternion(m.quaternion).invert().multiply(camera.quaternion);
+    if (mat.current) mat.current.uniforms.uTime.value = simTimeRef.current;
+  });
+
+  return (
+    <mesh ref={mesh}>
+      <planeGeometry args={[radius * extent * 2, radius * extent * 2]} />
+      <shaderMaterial
+        ref={mat}
+        vertexShader={CORONA_VERT}
+        fragmentShader={CORONA_FRAG}
+        uniforms={uniforms}
+        transparent
+        depthWrite={false}
+        blending={AdditiveBlending}
+      />
+    </mesh>
   );
 }
 
@@ -203,7 +358,7 @@ const ARC_FRAG = /* glsl */ `
     // nothing but a pale smear, so let those go.
     float limb = 1.0 - smoothstep(0.3, 0.8, vToward);
     float glow = core * (0.35 + 0.95 * flow) * feet * uAlpha * limb;
-    vec3 col = mix(vec3(1.0, 0.22, 0.04), vec3(1.0, 0.72, 0.38), flow * core);
+    vec3 col = mix(vec3(1.0, 0.34, 0.012), vec3(1.0, 0.55, 0.12), flow * core);
     gl_FragColor = vec4(col * glow * uGain, 1.0);
   }
 `;
@@ -238,7 +393,7 @@ const ARCS: Arc[] = (() => {
     spread: 0.3 + rnd() * 0.45,
     height: 0.22 + rnd() ** 1.3 * 0.7,
     lean: (rnd() - 0.5) * 0.7,
-    thick: 0.02 + rnd() * 0.018,
+    thick: 0.013 + rnd() * 0.012,
     period: 26 + rnd() * 30,
     offset: rnd() * 60,
     erupts: i % 3 === 0 ? 1 : 0,
@@ -307,8 +462,8 @@ function Prominence({ arc, index }: { arc: Arc; index: number }) {
     });
     return {
       strands,
-      core: arcMaterial(arc.seed, 1.4, 2.0),
-      halo: arcMaterial(arc.seed, 2.6, 0.7),
+      core: arcMaterial(arc.seed, 1.8, 1.0),
+      halo: arcMaterial(arc.seed, 3.0, 0.22),
     };
   }, [arc]);
   useEffect(
@@ -333,8 +488,13 @@ function Prominence({ arc, index }: { arc: Arc; index: number }) {
     if (n !== cycle.current) {
       cycle.current = n;
       const rnd = mulberry(index * 7919 + n * 104729 + 17);
-      euler.set(rnd() * Math.PI * 2, rnd() * Math.PI * 2, (rnd() - 0.5) * 1.5);
-      g.quaternion.setFromEuler(euler);
+      // Rooted in an active region, since that is where the gas comes from,
+      // and turned to a random heading about it.
+      const region = ACTIVE_REGIONS[Math.floor(rnd() * ACTIVE_REGIONS.length)]!;
+      rootDir.set(region[0], region[1], region[2]);
+      g.quaternion
+        .setFromUnitVectors(X_AXIS, rootDir)
+        .multiply(twist.setFromAxisAngle(X_AXIS, rnd() * Math.PI * 2));
     }
     // Rise over the first third, stand, then either sink back or break free
     // and fly outward, thinning as it goes.
@@ -361,7 +521,9 @@ function Prominence({ arc, index }: { arc: Arc; index: number }) {
   );
 }
 
-const euler = new Euler();
+const X_AXIS = new Vector3(1, 0, 0);
+const rootDir = new Vector3();
+const twist = new Quaternion();
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
