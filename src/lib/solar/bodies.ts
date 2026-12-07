@@ -305,6 +305,18 @@ export function satOrbit(
   return sat.orbit * (bodyRadius(parent, mode) / parent.radius) * 2.4;
 }
 
+/**
+ * While a planet is selected its orbit is slowed so one lap takes at least
+ * this many seconds at 1x. Unslowed, Mercury laps the Sun in 4.3 s and Earth
+ * in 8.8 s, which is a fine overview and a dizzying close-up.
+ */
+const FOCUS_ORBIT_SECONDS = 75;
+
+export function focusOrbitFactor(body: BodyDef) {
+  if (body.orbitRadius === 0) return 1;
+  return Math.min(1, body.period / FOCUS_ORBIT_SECONDS);
+}
+
 export const KIND_LABEL: Record<BodyKind, string> = {
   star: "G-type star",
   terrestrial: "Terrestrial planet",

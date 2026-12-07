@@ -1,6 +1,11 @@
 import { OrbitControls, Stars } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
-import { Bloom, EffectComposer } from "@react-three/postprocessing";
+import {
+  Bloom,
+  EffectComposer,
+  ToneMapping,
+} from "@react-three/postprocessing";
+import { ToneMappingMode } from "postprocessing";
 import { Suspense, useEffect } from "react";
 import { useSolar } from "@/lib/solar/store";
 import {
@@ -43,8 +48,14 @@ export function Scene() {
       aria-label="Interactive solar system"
     >
       <color attach="background" args={["#050508"]} />
-      <ambientLight intensity={galaxyView ? 0.22 : 0.1} />
-      <hemisphereLight args={["#c5cdd8", "#0a080c", galaxyView ? 0.12 : 0.28]} />
+      {/* Almost no fill in the solar view. Space has one light; at the old
+          levels a planet's night side was a grey-olive disc instead of black. */}
+      {/* The wide view keeps a little, or every planet on the near side of
+          the Sun is a black disc you cannot find. */}
+      <ambientLight intensity={galaxyView ? 0.22 : selectedId ? 0.012 : 0.07} />
+      <hemisphereLight
+        args={["#c5cdd8", "#0a080c", galaxyView ? 0.12 : selectedId ? 0.02 : 0.12]}
+      />
       <group visible={!galaxyView}>
         <Stars
           radius={140}
@@ -84,11 +95,16 @@ export function Scene() {
               every frame just to return the input untouched. */}
           {galaxyView ? <GravityLensPass /> : null}
           <Bloom
-            luminanceThreshold={sgrASelected ? 0.8 : galaxyView ? 0.82 : 1.15}
+            luminanceThreshold={sgrASelected ? 0.8 : galaxyView ? 0.82 : 1.0}
             mipmapBlur
-            intensity={sgrASelected ? 0.5 : galaxyView ? 0.55 : 0.95}
+            intensity={sgrASelected ? 0.5 : galaxyView ? 0.55 : 0.6}
             radius={0.85}
           />
+          {/* The composer renders to a linear target, so nothing was tone
+              mapped at all: any value over 1 simply clipped. The solar view
+              now gets a filmic curve. The galaxy was graded without one and
+              keeps its look. */}
+          {galaxyView ? null : <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />}
         </EffectComposer>
       </Suspense>
     </Canvas>

@@ -86,6 +86,13 @@ export const useSolar = create<SolarState>((set) => ({
 }));
 
 export const simTimeRef = { current: 0 };
+/**
+ * Time that drives orbital position only. It runs with `simTimeRef` until a
+ * planet is selected, then slows so the close-up is not a planet being whipped
+ * round the Sun every few seconds. Spin, moons and the Sun's surface stay on
+ * `simTimeRef`.
+ */
+export const orbitTimeRef = { current: 0 };
 export const galaxyTimeRef = { current: 0 };
 /** Simulated Myr per real second at 1× while in galaxy view. */
 export const GALAXY_MYR_PER_SEC = 1;

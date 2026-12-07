@@ -26,7 +26,7 @@ import {
   setSoundFocus,
   setSoundSpeed,
 } from "@/lib/solar/audio";
-import { galaxyTimeRef, simTimeRef, useSolar } from "@/lib/solar/store";
+import { galaxyTimeRef, orbitTimeRef, useSolar } from "@/lib/solar/store";
 import { cn } from "@/lib/utils";
 
 /**
@@ -170,9 +170,11 @@ export function Hud() {
           <p className="mt-1.5 text-xs text-muted">
             {galaxyView
               ? "The Sun sits in the Orion Arm, ~26,000 ly from the center"
-              : scaleMode === "true"
-                ? "Sizes to scale · orbits compressed to fit"
-                : "Visual scale · drag to orbit"}
+              : selectedId && selectedId !== "sun"
+                ? "Orbit slowed for a closer look · drag to look around"
+                : scaleMode === "true"
+                  ? "Sizes to scale · orbits compressed to fit"
+                  : "Visual scale · drag to orbit"}
           </p>
         </div>
       </header>
@@ -328,7 +330,7 @@ function YearReadout() {
         ? myr >= 1000
           ? `${(myr / 1000).toFixed(2)} Gyr`
           : `${myr.toFixed(2)} Myr`
-        : `${(simTimeRef.current / EARTH.period).toFixed(2)} yr`;
+        : `${(orbitTimeRef.current / EARTH.period).toFixed(2)} yr`;
       if (label !== shown) {
         el.textContent = label;
         shown = label;
@@ -399,7 +401,7 @@ function InfoPanel({ bodyId }: { bodyId: BodyId }) {
         <Stat label="Diameter" value={formatKm(body.realDiameterKm)} />
         <Stat label="Moons" value={body.moons === 0 ? "None" : String(body.moons)} />
       </dl>
-      {body.moons > 1 ? (
+      {body.moons > 10 ? (
         <p className="mt-2 text-[0.65rem] text-subtle">
           Known moons as of {MOONS_AS_OF}. The count still grows.
         </p>

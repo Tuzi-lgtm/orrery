@@ -12,8 +12,9 @@ const GALAXY_CAM = new Vector3(GALAXY_CENTER.x + 120, 1580, GALAXY_CENTER.z + 11
 const ORIGIN = new Vector3(0, 0, 0);
 const destCam = new Vector3();
 const destTarget = new Vector3();
-const deltaPos = new Vector3();
 const galaxyLook = new Vector3(GALAXY_CENTER.x, 0, GALAXY_CENTER.z);
+const offset = new Vector3();
+const UP = new Vector3(0, 1, 0);
 const SGR_CAM = new Vector3(GALAXY_CENTER.x + 26, 9.5, GALAXY_CENTER.z + 20);
 const SGR_LOOK = new Vector3(GALAXY_CENTER.x, 0, GALAXY_CENTER.z);
 
@@ -40,10 +41,13 @@ function frameBody(
   const len = Math.hypot(pos.x, pos.y, pos.z) || 1;
   const rx = pos.x / len;
   const rz = pos.z / len;
+  // Three-quarter key: the camera sits about 50 degrees round from the Sun
+  // line, so roughly three quarters of the disc is lit and the terminator is
+  // in frame. It used to sit 33 degrees off, which is flat front light.
   destCam.set(
-    pos.x - rx * dist * 0.85 + rz * dist * 0.55,
-    pos.y + dist * 0.38,
-    pos.z - rz * dist * 0.85 - rx * dist * 0.55,
+    pos.x - rx * dist * 0.62 + rz * dist * 0.73,
+    pos.y + dist * 0.3,
+    pos.z - rz * dist * 0.62 - rx * dist * 0.73,
   );
 }
 
@@ -174,9 +178,19 @@ export function CameraRig() {
       following.current = true;
       oc.enabled = true;
     }
-    deltaPos.copy(destTarget).sub(lastPos.current);
-    camera.position.add(deltaPos);
-    oc.target.add(deltaPos);
+    // Follow in the planet's rotating frame: carry the camera along AND turn
+    // it by however far the planet moved round the Sun. Sliding alone kept the
+    // camera's compass heading fixed while the Sun direction swung past it,
+    // so the lighting ran from full face to silhouette once per orbit.
+    // Whatever angle the user has dragged to is kept, relative to the Sun.
+    const turn =
+      Math.atan2(destTarget.z, destTarget.x) -
+      Math.atan2(lastPos.current.z, lastPos.current.x);
+    offset.copy(camera.position).sub(lastPos.current);
+    // applyAxisAngle about +Y by a turns a point's atan2(z, x) by -a.
+    if (selectedId !== "sun") offset.applyAxisAngle(UP, -turn);
+    camera.position.copy(destTarget).add(offset);
+    oc.target.copy(destTarget);
     lastPos.current.copy(destTarget);
     oc.update();
   }, FRAME.camera);
