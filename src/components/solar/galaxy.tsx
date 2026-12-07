@@ -80,6 +80,7 @@ function GalaxyCloud({
   fadeRef,
   additive = true,
   renderOrder = 0,
+  awayOnly = false,
 }: {
   geometry: BufferGeometry;
   size: number;
@@ -87,13 +88,18 @@ function GalaxyCloud({
   fadeRef: { current: number };
   additive?: boolean;
   renderOrder?: number;
+  /** Fade out as the camera nears the centre: nothing of this cloud beside Sgr A*. */
+  awayOnly?: boolean;
 }) {
   const mat = useRef<ShaderMaterial>(null);
-  useFrame(() => {
+  useFrame(({ camera }) => {
     const m = mat.current;
     if (!m) return;
     m.uniforms.uTime.value = galaxyTimeRef.current;
-    m.uniforms.uOpacity.value = opacity * fadeRef.current;
+    const away = awayOnly
+      ? MathUtils.smoothstep(camera.position.distanceTo(GALAXY_CENTER_VEC), 170, 320)
+      : 1;
+    m.uniforms.uOpacity.value = opacity * fadeRef.current * away;
   });
   return (
     <points geometry={geometry} renderOrder={renderOrder}>
@@ -545,8 +551,8 @@ void main() {
   float bar = column(ob, db, vec3(178.0, 27.0, 44.0), t0, t1);
   float light = (bulge + bar * 0.75) * 0.0052;
   // From inside the bulge this would be a wash over the whole sky, so it is
-  // gone by the time the camera is beside Sagittarius A*.
-  light *= smoothstep(190.0, 520.0, length(o)) * uOpacity;
+  // gone by the time the camera is beside Sagittarius A* (165 out at most).
+  light *= smoothstep(170.0, 320.0, length(o)) * uOpacity;
   if (light < 0.0003) discard;
   vec3 col = mix(vec3(1.0, 0.84, 0.62), vec3(1.0, 0.94, 0.82), clamp(light * 1.6, 0.0, 1.0));
   gl_FragColor = vec4(col * light, 1.0);
@@ -708,6 +714,7 @@ export function MilkyWay() {
             opacity={1}
             fadeRef={fade}
             renderOrder={13}
+            awayOnly
           />
           <BlackHole />
           <mesh position={[GALAXY_CENTER.x, 0, GALAXY_CENTER.z]} {...pick}>
