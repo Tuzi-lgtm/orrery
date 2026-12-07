@@ -196,7 +196,7 @@ void main() {
 
   // Arms begin at the ends of the bar. They used to spiral into the nucleus.
   float armIn = smoothstep(uBarLen * 0.92, uBarLen * 1.4, r);
-  float edge = pow(1.0 - smoothstep(R * 0.46, R * 0.995, r), 2.0);
+  float edge = pow(1.0 - smoothstep(R * 0.5, R * 0.995, r), 1.7);
   float knots = mix(0.3, 1.0, pow(nShape, 1.5)) * mix(0.7, 1.15, nMid);
   float ridge = exp(-pow(sMaj / 0.27, 2.0));
   float halo = exp(-pow(sMaj / 0.70, 2.0));
@@ -237,15 +237,17 @@ void main() {
   float nursery = (exp(-pow((sMaj - 0.06) / 0.2, 2.0)) + ridgeMin * 0.6) * armIn * edge;
   float hii = pow(clamp(hiiN * 2.2, 0.0, 1.0), 4.3) * nursery * mix(0.5, 1.2, nShape);
 
-  vec3 e = discCol * (0.035 + disc * 0.3) * mix(0.6, 1.1, nBig) * edge;
+  // The bulge is a ball of stars, and a sheet can only stand in for a ball
+  // from above. Seen at a grazing angle (the view from beside Sgr A*) it is a
+  // flat beige floor, so the warm centre fades there and the bar's own
+  // volumes carry it.
+  float mu = abs(normalize(uCamera - (vRel + uCenter)).y);
+  float ball = smoothstep(0.12, 0.55, mu);
+
+  vec3 e = discCol * (0.06 + disc * 0.38) * mix(0.6, 1.1, nBig) * edge * mix(1.0, ball, tIn);
   e += armCol * arms * (0.1 + disc * 0.78) * edge;
   e += armCol * ridge * knots * armIn * pow(nMid, 2.2) * 0.3 * edge;
   e += pink * hii * 0.95;
-  // The bulge is a ball of stars, and a sheet can only stand in for a ball
-  // from above. Seen at a grazing angle (the view from beside Sgr A*) it is a
-  // flat beige band, so it fades there and the bar's own volumes carry it.
-  float mu = abs(normalize(uCamera - (vRel + uCenter)).y);
-  float ball = smoothstep(0.06, 0.36, mu);
   e += mix(warm, vec3(1.0, 0.94, 0.82), bulge) * (bar * 0.62 + bulge * 0.95) * mix(0.8, 1.1, nMid) * ball;
 
   // Nothing right in front of the lens: a flat sheet a few units from the
