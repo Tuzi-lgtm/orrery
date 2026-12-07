@@ -313,12 +313,12 @@ export function Hud({ ready }: { ready: boolean }) {
       ) : null}
 
       {ready && hintVisible && !selectedId && !galaxyView ? (
-        <p className="pointer-events-none absolute bottom-[11.25rem] left-1/2 -translate-x-1/2 text-center text-xs whitespace-nowrap text-muted [text-shadow:0_0_6px_var(--color-bg)] sm:bottom-36">
+        <p className="pointer-events-none absolute bottom-[11.25rem] left-1/2 -translate-x-1/2 rounded-full bg-surface/80 px-3 py-1.5 text-center text-xs whitespace-nowrap text-fg sm:bottom-36">
           Choose a world to approach
         </p>
       ) : null}
       {ready && galaxyView && !sgrASelected ? (
-        <p className="pointer-events-none absolute bottom-32 left-1/2 -translate-x-1/2 text-center text-xs whitespace-nowrap text-muted [text-shadow:0_0_6px_var(--color-bg)]">
+        <p className="pointer-events-none absolute bottom-32 left-1/2 -translate-x-1/2 rounded-full bg-surface/80 px-3 py-1.5 text-center text-xs whitespace-nowrap text-fg">
           Choose Sagittarius A* for details
         </p>
       ) : null}

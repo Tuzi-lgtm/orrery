@@ -9,6 +9,7 @@ import {
   MathUtils,
   NormalBlending,
   ShaderMaterial,
+  Vector3,
 } from "three";
 import { GALAXY_MYR_PER_SEC, galaxyTimeRef, useSolar } from "@/lib/solar/store";
 import {
@@ -19,6 +20,7 @@ import {
   GALAXY_PATTERN_PERIOD,
   GALAXY_PITCH,
   GALAXY_RADIUS,
+  GALAXY_SPUR_PITCH,
   GALAXY_SUN_ANGLE,
   GALAXY_SUN_R,
 } from "@/lib/solar/galaxy-generate";
@@ -131,10 +133,15 @@ uniform float uOpacity;
 uniform float uRot;
 uniform float uPitch;
 uniform float uBar;
+uniform float uBarLen;
 uniform float uSunAngle;
 uniform float uSunR;
+uniform float uSpurPitch;
+uniform vec3 uCenter;
 uniform vec3 uCamera;
 uniform float uPattern;
+
+const float PI = 3.14159265;
 
 float hn(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -159,77 +166,110 @@ float fbm(vec2 p) {
   }
   return v;
 }
+// The arms' meander. Must stay identical to armWiggle() in galaxy-generate.ts,
+// or the stars slide off the glow.
+float wig(float lr, float ang) {
+  return 0.14 * sin(5.0 * lr + 2.0 * ang + 1.7) + 0.08 * sin(11.0 * lr - 3.0 * ang + 1.3);
+}
 
 void main() {
   float r = length(vRel.xz);
   float R = 900.0;
   if (r > R) discard;
-  float period = uPattern;
-  float angOff = -uTime * 6.2831853 / period;
+  float angOff = -uTime * 6.2831853 / uPattern;
   float c = cos(angOff);
   float s = sin(angOff);
   vec2 rest = vec2(c * vRel.x + s * vRel.z, -s * vRel.x + c * vRel.z);
   float ang = atan(rest.y, rest.x);
+  float lr = log(max(r, 1.0) / uBarLen);
+
   float nBig = fbm(rest * 0.0075);
   float nMid = fbm(rest * 0.018 + 14.0);
-  vec2 warped = rest + (nBig - 0.5) * 42.0;
-  float nShape = fbm(warped * 0.01);
-  float wig = 0.028 * (nBig - 0.5);
-  float spiral = ang - uRot - log(max(r, 1.0) / 180.0) / uPitch - wig;
-  float wrapped = mod(spiral + 6.2831853, 6.2831853);
-  float d0 = min(wrapped, 6.2831853 - wrapped);
-  float d1 = abs(wrapped - 3.14159265);
-  float armDist = min(d0, d1);
-  float knots = mix(0.32, 1.0, pow(nShape, 1.55));
-  knots *= mix(0.72, 1.12, nMid);
-  float core = exp(-pow(armDist / 0.58, 2.0));
-  float halo = exp(-pow(armDist / 1.55, 2.0));
-  float major = (halo * 0.62 + core * 1.05) * knots;
-  float d2 = abs(wrapped - 1.5707963);
-  float d3 = abs(wrapped - 4.712389);
-  float minor = exp(-pow(min(d2, d3) / 0.62, 2.0)) * 0.18 * nMid;
+  float nShape = fbm((rest + (nBig - 0.5) * 42.0) * 0.01);
+
+  // Signed spiral phase to the nearer major arm (leaving the bar's two ends)
+  // and to the nearer minor arm (halfway between). Positive is the inner edge.
+  float spiral = ang - uRot - lr / uPitch - wig(lr, ang);
+  float m = mod(spiral, PI);
+  float sMaj = m > PI * 0.5 ? m - PI : m;
+  float sMin = m - PI * 0.5;
+
+  // Arms begin at the ends of the bar. They used to spiral into the nucleus.
+  float armIn = smoothstep(uBarLen * 0.92, uBarLen * 1.4, r);
+  float edge = pow(1.0 - smoothstep(R * 0.46, R * 0.995, r), 2.0);
+  float knots = mix(0.3, 1.0, pow(nShape, 1.5)) * mix(0.7, 1.15, nMid);
+  float ridge = exp(-pow(sMaj / 0.27, 2.0));
+  float halo = exp(-pow(sMaj / 0.70, 2.0));
+  float ridgeMin = exp(-pow(sMin / 0.24, 2.0)) * (1.0 - smoothstep(R * 0.6, R * 0.86, r));
+  float major = (halo * 0.5 + ridge) * knots * armIn;
+  float minor = ridgeMin * 0.5 * mix(0.45, 1.1, nMid) * armIn;
+
+  // The Orion spur: a short arc through the Sun, steeper than the arms.
+  float dl = log(max(r, 1.0) / uSunR);
+  float dA = ang - uSunAngle - dl / (uPitch * uSpurPitch);
+  dA = atan(sin(dA), cos(dA));
+  float spur = exp(-pow(dA * r / 30.0, 2.0)) * exp(-pow((dl - 0.05) / 0.085, 2.0)) * 0.3 * mix(0.5, 1.1, nMid);
+
+  float arms = major + minor + spur;
+
+  // Bar and bulge. The bulge is cuspy (it climbs all the way in) and small.
+  // It was a gaussian 0.3 R wide painted flat gold, which is where the beige
+  // fog over the inner disc came from.
   vec2 bdir = vec2(cos(uBar), sin(uBar));
   float along = rest.x * bdir.x + rest.y * bdir.y;
   float perp = rest.x * bdir.y - rest.y * bdir.x;
-  float bar = exp(-pow(perp / 44.0, 2.0)) * exp(-pow(along / 108.0, 2.0));
-  float radial = smoothstep(10.0, 80.0, r) * (1.0 - smoothstep(R * 0.62, R * 1.02, r));
-  float bulge = exp(-pow(r / (R * 0.3), 2.0));
-  bulge *= mix(0.32, 1.28, pow(nBig, 1.35));
-  radial = max(radial, max(bar * 0.95, bulge));
-  float inner = smoothstep(R * 0.48, R * 0.16, r);
-  float inter = (1.0 - major) * mix(0.30, 0.95, pow(nBig, 1.35));
-  float hiiN = fbm(rest * 0.05 + 6.0) * fbm(rest * 0.145 + 19.0);
-  float hii = pow(clamp(hiiN * 2.05, 0.0, 1.0), 4.3) * major * (1.0 - inner * 0.45);
-  float clump = pow(nMid, 2.6) * major;
-  vec3 haze = vec3(0.08, 0.11, 0.2);
-  vec3 armBlue = vec3(0.4, 0.62, 1.0);
-  vec3 armWarm = vec3(0.95, 0.78, 0.52);
-  vec3 armCol = mix(armBlue, armWarm, inner);
-  vec3 gold = vec3(1.0, 0.78, 0.42);
-  vec3 pink = vec3(1.0, 0.28, 0.48);
-  vec3 col = mix(haze, armCol, major * 0.95 + minor * 0.5);
-  col = mix(col, armCol * 1.15, core * knots * 0.55);
-  col = mix(col, armCol * 0.62, inter * 0.45);
-  col = mix(col, mix(armCol, gold, inner), clump * 0.5);
-  col = mix(col, pink, hii * 0.92);
-  col = mix(col, gold, max(bulge, bar) * 0.92);
-  float scaleH = mix(12.0, 38.0, max(bulge, bar));
-  float vert = exp(-abs(vRel.y) / scaleH);
-  float alpha =
-    (0.19 + major * 0.36 + core * knots * 0.20 + minor * 0.14 + bulge * 0.26 + bar * 0.28 + inter * 0.20 + hii * 0.42 + clump * 0.1) *
-    radial * vert * uOpacity;
-  alpha *= smoothstep(10.0, 26.0, length(vRel));
-  if (alpha < 0.01) discard;
-  gl_FragColor = vec4(col * alpha * 1.55, alpha);
+  float bar = exp(-pow(perp / 52.0, 2.0)) * exp(-pow(along / (uBarLen * 0.9), 2.0));
+  float bulge = exp(-r / 58.0);
+
+  // The old disc: a smooth exponential, warm inside and lavender outside.
+  float disc = exp(-r / (R * 0.42));
+  float tIn = 1.0 - smoothstep(R * 0.06, R * 0.27, r);
+
+  vec3 warm = vec3(1.0, 0.86, 0.66);
+  vec3 lav = vec3(0.40, 0.48, 0.92);
+  vec3 blue = vec3(0.40, 0.66, 1.0);
+  vec3 pink = vec3(1.0, 0.30, 0.50);
+  vec3 discCol = mix(lav, warm, tIn);
+  vec3 armCol = mix(blue, vec3(0.96, 0.9, 0.84), tIn * 0.55);
+
+  float hiiN = fbm(rest * 0.07 + 6.0) * fbm(rest * 0.19 + 19.0);
+  // Pink only on the ridge, just outside the dust lane, where stars form.
+  float nursery = (exp(-pow((sMaj - 0.06) / 0.2, 2.0)) + ridgeMin * 0.6) * armIn * edge;
+  float hii = pow(clamp(hiiN * 2.2, 0.0, 1.0), 4.3) * nursery * mix(0.5, 1.2, nShape);
+
+  vec3 e = discCol * (0.035 + disc * 0.3) * mix(0.6, 1.1, nBig) * edge;
+  e += armCol * arms * (0.1 + disc * 0.78) * edge;
+  e += armCol * ridge * knots * armIn * pow(nMid, 2.2) * 0.3 * edge;
+  e += pink * hii * 0.95;
+  // The bulge is a ball of stars, and a sheet can only stand in for a ball
+  // from above. Seen at a grazing angle (the view from beside Sgr A*) it is a
+  // flat beige band, so it fades there and the bar's own volumes carry it.
+  float mu = abs(normalize(uCamera - (vRel + uCenter)).y);
+  float ball = smoothstep(0.06, 0.36, mu);
+  e += mix(warm, vec3(1.0, 0.94, 0.82), bulge) * (bar * 0.62 + bulge * 0.95) * mix(0.8, 1.1, nMid) * ball;
+
+  // Nothing right in front of the lens: a flat sheet a few units from the
+  // camera can only read as fog.
+  float dCam = distance(uCamera, vRel + uCenter);
+  e *= smoothstep(22.0, 150.0, dCam);
+  e *= smoothstep(10.0, 26.0, length(vRel)) * uOpacity;
+  // The cut-off has to be far below one screen level. These are linear
+  // values and the screen is sRGB: 0.004 here is a step of 12 levels, which
+  // drew a hard rim around the whole disc.
+  if (max(e.r, max(e.g, e.b)) < 0.0002) discard;
+  gl_FragColor = vec4(e, 1.0);
 }
 `;
 
 function GalaxyVolume({ fadeRef }: { fadeRef: { current: number } }) {
   const mat = useRef<ShaderMaterial>(null);
-  useFrame(() => {
+  useFrame(({ camera }) => {
     if (!mat.current) return;
     mat.current.uniforms.uTime.value = galaxyTimeRef.current;
     mat.current.uniforms.uOpacity.value = fadeRef.current;
+    // Written through the material: a uniforms object handed over as a prop
+    // is not the one the renderer reads.
+    mat.current.uniforms.uCamera.value.copy(camera.position);
   });
   return (
     <mesh
@@ -249,9 +289,11 @@ function GalaxyVolume({ fadeRef }: { fadeRef: { current: number } }) {
           uRot: { value: GALAXY_ARM_ROT },
           uPitch: { value: GALAXY_PITCH },
           uBar: { value: GALAXY_BAR_ANGLE },
+          uBarLen: { value: GALAXY_BAR_LEN },
           uSunAngle: { value: GALAXY_SUN_ANGLE },
           uSunR: { value: GALAXY_SUN_R },
-          uCamera: { value: CAM_POS },
+          uSpurPitch: { value: GALAXY_SPUR_PITCH },
+          uCamera: { value: new Vector3() },
           uPattern: { value: GALAXY_PATTERN_PERIOD },
         }}
         transparent
@@ -280,7 +322,10 @@ uniform float uTime;
 uniform float uOpacity;
 uniform float uRot;
 uniform float uPitch;
+uniform float uBarLen;
 uniform float uPattern;
+
+const float PI = 3.14159265;
 
 float dhn(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float dvn(vec2 p) {
@@ -294,6 +339,11 @@ float dfbm(vec2 p) {
   for (int i = 0; i < 4; i++) { v += a * dvn(p); p = p * 2.03 + vec2(11.7, 4.3); a *= 0.46; }
   return v;
 }
+// The arms' meander. Must stay identical to armWiggle() in galaxy-generate.ts,
+// or the stars slide off the glow.
+float wig(float lr, float ang) {
+  return 0.14 * sin(5.0 * lr + 2.0 * ang + 1.7) + 0.08 * sin(11.0 * lr - 3.0 * ang + 1.3);
+}
 
 void main() {
   float r = length(vRel.xz);
@@ -303,30 +353,46 @@ void main() {
   float c = cos(angOff), s = sin(angOff);
   vec2 rest = vec2(c * vRel.x + s * vRel.z, -s * vRel.x + c * vRel.z);
   float ang = atan(rest.y, rest.x);
-  float nBig = dfbm(rest * 0.0075);
-  float spiral = ang - uRot - log(max(r, 1.0) / 180.0) / uPitch - 0.028 * (nBig - 0.5);
-  float wrapped = mod(spiral + 6.2831853, 6.2831853);
+  float lr = log(max(r, 1.0) / uBarLen);
 
-  // SIGNED distance to the nearer arm, so the lane can sit on one side of it
-  // the way a real density-wave dust lane rides the inner edge.
-  float s0 = wrapped > 3.14159265 ? wrapped - 6.2831853 : wrapped;
-  float s1 = wrapped - 3.14159265;
-  float sArm = abs(s0) < abs(s1) ? s0 : s1;
+  float spiral = ang - uRot - lr / uPitch - wig(lr, ang);
+  float m = mod(spiral, PI);
+  float sMaj = m > PI * 0.5 ? m - PI : m;   // signed: positive = inner edge
+  float sMin = m - PI * 0.5;
 
-  float lane = exp(-pow((sArm + 0.17) / 0.125, 2.0));
-  lane *= mix(0.35, 1.30, dfbm(rest * 0.028 + 21.0));   // break the ribbon up
-  lane *= mix(0.70, 1.15, dfbm(rest * 0.08 + 5.0));     // fine filaments
-  float spur = exp(-pow((sArm - 0.40) / 0.11, 2.0)) * 0.30 * dfbm(rest * 0.05 + 60.0);
+  float drift = dvn(rest * 0.012 + 3.0);      // the lane wanders in and out
+  float brk = dfbm(rest * 0.028 + 21.0);      // and comes and goes
+  float fine = dfbm(rest * 0.08 + 5.0);       // filaments
+
+  // The lane rides the INNER edge of its arm, as a density-wave lane does.
+  // It was one unbroken ribbon of constant width on the outer edge, which
+  // read as a line drawn with a pencil.
+  float off = 0.24 + (drift - 0.5) * 0.17;
+  float wid = mix(0.045, 0.125, fine);
+  float lane = exp(-pow((sMaj - off) / wid, 2.0));
+  float laneMin = exp(-pow((sMin - off * 0.9) / (wid * 0.9), 2.0)) * 0.55
+                * (1.0 - smoothstep(R * 0.58, R * 0.84, r));
+  lane = (lane + laneMin) * mix(0.22, 1.0, smoothstep(0.22, 0.66, brk)) * mix(0.55, 1.2, fine);
+
+  // Feathers: short dark spurs that leave the lane and cross the arm at a
+  // steeper pitch. Whole-number frequency in the angle, so no seam.
+  float fe = sin(26.0 * (ang - lr / (uPitch * 3.4)) + 6.0 * drift);
+  float feather = pow(max(fe, 0.0), 5.0) * exp(-pow((sMaj + 0.16) / 0.40, 2.0))
+                * smoothstep(0.36, 0.70, brk) * 0.42;
 
   float floc = pow(dfbm(rest * 0.019 + 40.0), 2.1) * 0.42;
 
-  float radial = smoothstep(26.0, 120.0, r) * (1.0 - smoothstep(R * 0.66, R * 0.97, r));
-  float vert = exp(-abs(vRel.y) / 15.0);
-  float a = (lane * 0.98 + spur + floc * 0.26) * radial * vert * uOpacity;
+  // Arm lanes stop where the arms do, at the ends of the bar.
+  float armIn = smoothstep(uBarLen * 0.95, uBarLen * 1.45, r);
+  float outer = 1.0 - smoothstep(R * 0.46, R * 0.86, r);
+
+  float a = ((lane * 0.74 + feather) * armIn + floc * 0.2 * smoothstep(60.0, 170.0, r)) * outer;
+  a *= uOpacity;
   if (a < 0.012) discard;
-  vec3 col = mix(vec3(0.035, 0.022, 0.020), vec3(0.15, 0.095, 0.070),
-                 dfbm(rest * 0.045 + 8.0));
-  gl_FragColor = vec4(col, clamp(a, 0.0, 0.90));
+  // Linear values: these are a dark red-brown on screen. The old pair went
+  // up to 0.16, a mid brown that glowed against black sky past the rim.
+  vec3 col = mix(vec3(0.012, 0.007, 0.006), vec3(0.07, 0.036, 0.022), fine);
+  gl_FragColor = vec4(col, clamp(a, 0.0, 0.64));
 }
 `;
 
@@ -354,6 +420,7 @@ function GalaxyDust({ fadeRef }: { fadeRef: { current: number } }) {
           uCenter: { value: GALAXY_CENTER_VEC },
           uRot: { value: GALAXY_ARM_ROT },
           uPitch: { value: GALAXY_PITCH },
+          uBarLen: { value: GALAXY_BAR_LEN },
           uPattern: { value: GALAXY_PATTERN_PERIOD },
         }}
         transparent
@@ -431,7 +498,7 @@ function BarCluster({
         position={[GALAXY_CENTER.x, 0, GALAXY_CENTER.z]}
         rotation={[0, -GALAXY_BAR_ANGLE, 0]}
       >
-        <mesh scale={[GALAXY_BAR_LEN * 0.78, 30, 62]} renderOrder={-2}>
+        <mesh scale={[GALAXY_BAR_LEN * 0.95, 28, 66]} renderOrder={-2}>
           <sphereGeometry args={[1, 32, 20]} />
           <shaderMaterial
             ref={bar}
@@ -611,6 +678,7 @@ export function MilkyWay() {
                 <button
                   type="button"
                   className="planet-label"
+                  data-backed="true"
                   data-active={sgrASelected}
                   onClick={(e) => {
                     e.stopPropagation();

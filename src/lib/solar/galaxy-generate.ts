@@ -1,5 +1,5 @@
 /**
- * Procedural Milky Way: ~460k points across the disc, arms, bar and core.
+ * Procedural Milky Way: ~540k points across the disc, arms, bar and core.
  *
  * Pure maths -- no `three`, no DOM -- so the galaxy worker can pull it in
  * without the renderer and hand back plain typed arrays. `galaxy.tsx` turns
@@ -30,12 +30,77 @@ export interface CloudBuffers {
 
 export const GALAXY_CENTER = { x: -460, y: 0, z: -90 };
 export const GALAXY_RADIUS = 900;
-export const GALAXY_PITCH = 0.38;
+/**
+ * Tangent of the arms' pitch angle: 0.205 is 11.6 degrees, inside the 10-14
+ * degrees usually quoted for the Milky Way. It was 0.38 (21 degrees), which
+ * drew two open arms like a grand-design spiral rather than our four tightly
+ * wound ones. The value is also what puts the Sun where it belongs; see
+ * `spiralPhase`.
+ */
+export const GALAXY_PITCH = 0.205;
 export const GALAXY_SUN_R = Math.hypot(GALAXY_CENTER.x, GALAXY_CENTER.z);
 export const GALAXY_SUN_ANGLE = Math.atan2(-GALAXY_CENTER.z, -GALAXY_CENTER.x);
 export const GALAXY_BAR_ANGLE = GALAXY_SUN_ANGLE + 0.48;
 export const GALAXY_ARM_ROT = GALAXY_BAR_ANGLE;
 export const GALAXY_BAR_LEN = GALAXY_RADIUS * 0.2;
+
+/**
+ * The arms, once. The point clouds here and the glow and dust shaders in
+ * `galaxy.tsx` all draw from this one model; they used to carry four copies
+ * that disagreed (per-arm pitch here, plain pitch there), which left bare
+ * arcs of stars hanging off the glow at the rim.
+ *
+ * `phase` is where the arm leaves the bar, as an angle from the bar's axis.
+ * The two major arms leave its two ends; the two minor arms sit between.
+ * `reach` is how far out the arm runs, as a fraction of the disc radius.
+ */
+export const GALAXY_ARMS = [
+  { name: "Perseus", phase: 0, major: true, reach: 1 },
+  { name: "Scutum-Centaurus", phase: Math.PI, major: true, reach: 1 },
+  { name: "Sagittarius", phase: Math.PI / 2, major: false, reach: 0.86 },
+  { name: "Norma", phase: (Math.PI * 3) / 2, major: false, reach: 0.86 },
+] as const;
+
+/** Pitch of the Orion spur relative to the arms: it cuts across between two. */
+export const GALAXY_SPUR_PITCH = 2.6;
+
+/**
+ * A slow meander so the arms are not perfect logarithmic spirals. Built from
+ * sines, not noise, because the shaders must compute the very same curve and
+ * hash noise does not agree between JS doubles and GPU floats. The angle
+ * terms have whole-number frequencies so there is no seam at +-pi. The 1.7
+ * makes it zero at the Sun, which leaves the Sun where the pitch put it:
+ * a tenth of its radius outside the Sagittarius arm and a quarter inside
+ * Perseus. `lr` is ln(r / bar length).
+ */
+export function armWiggle(lr: number, ang: number) {
+  return 0.14 * Math.sin(5 * lr + 2 * ang + 1.7) + 0.08 * Math.sin(11 * lr - 3 * ang + 1.3);
+}
+
+/**
+ * Spiral phase of a point in the galaxy's rest frame. A point is on an arm
+ * when this equals the arm's `phase` (mod 2 pi). It falls as r rises, so a
+ * phase slightly above an arm's is that arm's inner edge.
+ */
+export function spiralPhase(r: number, ang: number) {
+  const lr = Math.log(Math.max(r, 1) / GALAXY_BAR_LEN);
+  return ang - GALAXY_ARM_ROT - lr / GALAXY_PITCH - armWiggle(lr, ang);
+}
+
+/** The angle at which an arm's ridge crosses radius r: `spiralPhase` inverted. */
+export function armAngle(r: number, phase: number) {
+  const lr = Math.log(Math.max(r, 1) / GALAXY_BAR_LEN);
+  const base = GALAXY_ARM_ROT + phase + lr / GALAXY_PITCH;
+  let th = base;
+  for (let k = 0; k < 3; k++) th = base + armWiggle(lr, th);
+  return th;
+}
+
+/** The Orion spur's ridge: a short, steeper arc through the Sun. */
+export function spurAngle(r: number) {
+  return GALAXY_SUN_ANGLE + Math.log(r / GALAXY_SUN_R) / (GALAXY_PITCH * GALAXY_SPUR_PITCH);
+}
+
 /**
  * Myr per revolution of the spiral pattern. Arms and the bar are baked into
  * the point positions, so they are structures, not free-floating stars: every
@@ -48,6 +113,22 @@ export const GALAXY_PATTERN_PERIOD = 28 + GALAXY_RADIUS * 0.45 * 0.12;
 function hash(i: number, salt: number) {
   const n = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453;
   return n - Math.floor(n);
+}
+
+/**
+ * A second, unrelated hash. `hash(i, a)` and `hash(i, b)` are the same sine
+ * wave at two phase offsets, so they are correlated: picking a star's
+ * population with one and its angle with the other sorted the bulge and the
+ * field stars into visible wedges. Angles for those come from here.
+ */
+function hash2(i: number, salt: number) {
+  let h = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(salt + 1, 0xc2b2ae35);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x2c1b3c6d);
+  h ^= h >>> 12;
+  h = Math.imul(h, 0x297a2d39);
+  h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
 }
 
 function vnoise(x: number, y: number) {
@@ -66,72 +147,50 @@ function vnoise(x: number, y: number) {
   );
 }
 
-function placeArm(i: number, seed: number, u: number, v: number, pitch: number) {
+const ARM_NOISE = [2.4, 9.1, 14.6, 21.3];
+
+function placeArm(i: number, seed: number, u: number, v: number) {
   const pick = hash(i, seed + 31);
-  let arm = 0;
-  let major = true;
-  let spur = false;
-  let pitchMul = 1;
-  let width = 1;
-  let nOff = 0;
-  if (pick < 0.44) {
-    arm = 0;
-    pitchMul = 1.04;
-    width = 1.4;
-    nOff = 2.4;
-  } else if (pick < 0.84) {
-    arm = Math.PI;
-    pitchMul = 0.9;
-    width = 1.55;
-    nOff = 9.1;
-  } else if (pick < 0.93) {
-    arm = Math.PI * 0.5 + 0.18;
-    major = false;
-    pitchMul = 1.12;
-    width = 1.1;
-    nOff = 14.6;
-  } else if (pick < 0.975) {
-    arm = Math.PI * 1.5 + 0.12;
-    major = false;
-    pitchMul = 0.8;
-    width = 1.02;
-    nOff = 21.3;
-  } else {
-    arm = GALAXY_SUN_ANGLE - GALAXY_ARM_ROT;
-    spur = true;
-    major = false;
-    pitchMul = 1.4;
-    width = 0.9;
-    nOff = 27.0;
-  }
+  const spur = pick >= 0.965;
+  const k = pick < 0.36 ? 0 : pick < 0.72 ? 1 : pick < 0.845 ? 2 : 3;
+  const arm = GALAXY_ARMS[k];
+  const major = !spur && arm.major;
+  const nOff = spur ? 27.0 : ARM_NOISE[k];
 
-  let r =
-    GALAXY_BAR_LEN +
-    Math.pow(u, spur ? 0.75 : 0.5) *
-      (GALAXY_RADIUS - GALAXY_BAR_LEN) *
-      (spur ? 0.22 : major ? 1 : 0.82);
+  // The ridge: where the arm's centre line is at this radius.
+  let ridgeR: number;
+  let theta: number;
   if (spur) {
-    r = GALAXY_SUN_R * (0.82 + u * 0.32);
+    ridgeR = GALAXY_SUN_R * (0.93 + u * 0.24);
+    theta = spurAngle(ridgeR);
+  } else {
+    // Arms start at the ends of the bar, not at the nucleus.
+    const rIn = GALAXY_BAR_LEN * 1.05;
+    ridgeR = rIn + Math.pow(u, 0.62) * (GALAXY_RADIUS * arm.reach - rIn);
+    theta = armAngle(ridgeR, arm.phase);
   }
-  const nv = vnoise(r * 0.015 + nOff, arm * 5.3);
-  const wiggle = (nv - 0.5) * 0.11 + (hash(i, seed + 41) - 0.5) * 0.06;
-  let theta =
-    GALAXY_ARM_ROT + arm + Math.log(Math.max(r, 10) / GALAXY_BAR_LEN) / (pitch * pitchMul) + wiggle;
 
-  const d1 = vnoise(r * 0.008 + nOff, theta * 1.4 + nOff);
-  const d2 = vnoise(r * 0.022 + nOff * 2.0, theta * 3.2);
-  const d3 = vnoise(r * 0.055 + nOff * 0.5, theta * 7.0);
+  const d1 = vnoise(ridgeR * 0.008 + nOff, theta * 1.4 + nOff);
+  const d2 = vnoise(ridgeR * 0.022 + nOff * 2.0, theta * 3.2);
+  const d3 = vnoise(ridgeR * 0.055 + nOff * 0.5, theta * 7.0);
   const dens = Math.pow(d1 * 0.5 + d2 * 0.35 + d3 * 0.15, 1.15);
-  const lane = Math.pow(vnoise(r * 0.0038 + nOff * 0.25, arm * 1.7 + r * 0.0015), 1.85);
+  const lane = Math.pow(vnoise(ridgeR * 0.0038 + nOff * 0.25, k * 1.7 + ridgeR * 0.0015), 1.85);
 
-  const innerFat = Math.exp(-((r / (GALAXY_RADIUS * 0.4)) ** 2));
-  const edge = Math.sign(v - 0.5) * Math.pow(Math.abs(v - 0.5), 0.5);
-  let spread = edge * width * (22 + innerFat * 58 + r * 0.03 + (1 - dens) * 20);
-  // Heavy-tailed scatter: most points stay near the ridge, a few stray far.
-  // A bounded cross-section gave the arm a crisp rim; the tail is what makes
-  // it read as gas rather than a ribbon of dots.
+  // Scatter ACROSS the arm, which is radial. It used to be added along the
+  // tangent, where an arm this tightly wound hardly notices it. One radian of
+  // spiral phase is r * pitch across, so the width scales the way the glow's
+  // does. Gaussian core, wider on the outer (trailing) side where the young
+  // stars drift out of the arm, plus a heavy tail so there is no crisp rim.
+  const g =
+    Math.sqrt(-2 * Math.log(Math.max(v, 1e-4))) * Math.cos(hash(i, seed + 37) * Math.PI * 2);
+  const acrossUnit = ridgeR * GALAXY_PITCH;
+  let off = g * acrossUnit * (spur ? 0.34 : major ? 0.2 : 0.16) * (1 + (1 - dens) * 0.6);
+  if (off > 0) off *= 1.45;
   const tail = (hash(i, seed + 91) - 0.5) * 2;
-  spread += Math.sign(tail) * Math.abs(tail) ** 3.2 * 54 * width;
+  off += Math.sign(tail) * Math.abs(tail) ** 3.2 * acrossUnit * 0.85;
+
+  let r = ridgeR + off;
+  let spread = (hash(i, seed + 43) - 0.5) * 8;
   let knot = dens > 0.74 && hash(i, seed + 53) > 0.78;
   let dim = (0.2 + dens * 0.75) * (0.22 + lane * 1.7);
 
@@ -140,33 +199,36 @@ function placeArm(i: number, seed: number, u: number, v: number, pitch: number) 
   }
 
   if (hash(i, seed + 70) > 0.94) {
+    // A star-forming knot on the ridge.
     const cid = Math.floor(hash(i, seed + 71) * 180);
     const cu = hash(cid, seed + 210 + Math.floor(nOff));
-    const cR = GALAXY_BAR_LEN + cu * (GALAXY_RADIUS - GALAXY_BAR_LEN) * (spur ? 0.55 : 1);
-    const cTh =
-      GALAXY_ARM_ROT + arm + Math.log(Math.max(cR, 10) / GALAXY_BAR_LEN) / (pitch * pitchMul);
-    const rad = 8 + hash(cid, seed + 212) * 16;
+    const cR = spur
+      ? GALAXY_SUN_R * (0.94 + cu * 0.2)
+      : GALAXY_BAR_LEN * 1.1 + cu * (GALAXY_RADIUS * arm.reach * 0.94 - GALAXY_BAR_LEN * 1.1);
+    const cTh = spur ? spurAngle(cR) : armAngle(cR, arm.phase);
+    const rad = 6 + hash(cid, seed + 212) * 13;
     r = cR + (hash(i, seed + 72) - 0.5) * 2 * rad;
-    theta = cTh + (hash(i, seed + 73) - 0.5) * (rad / Math.max(cR, 50));
+    theta = cTh + (hash(i, seed + 73) - 0.5) * 2 * (rad / Math.max(cR, 50));
     spread = (hash(i, seed + 74) - 0.5) * rad * 0.9;
+    off = r - cR;
+    ridgeR = cR;
     knot = true;
     dim = 0.5 + hash(i, seed + 75) * 0.32;
   }
 
   if (hash(i, seed + 63) > 0.9) {
     theta += (hash(i, seed + 64) - 0.5) * 0.35;
-    spread *= 1.35;
     knot = false;
     dim *= 0.6;
   }
 
   if (dens < 0.2 && hash(i, seed + 67) > 0.55) {
-    spread *= 1.6;
+    r = ridgeR + off * 1.6;
     dim *= 0.28;
     knot = false;
   }
 
-  return { r, theta, spread, major, spur, knot, dim, arm };
+  return { r, ridgeR, off, theta, spread, major, spur, knot, dim, dens };
 }
 
 export function makeCloud(count: number, kind: CloudKind, seed: number): CloudBuffers {
@@ -176,7 +238,6 @@ export function makeCloud(count: number, kind: CloudKind, seed: number): CloudBu
   const color = new Rgb();
   const cx = GALAXY_CENTER.x;
   const cz = GALAXY_CENTER.z;
-  const pitch = GALAXY_PITCH;
 
   for (let i = 0; i < count; i++) {
     const u = hash(i, seed);
@@ -192,22 +253,25 @@ export function makeCloud(count: number, kind: CloudKind, seed: number): CloudBu
     let bright = 0.4;
 
     if (kind === "dust") {
-      const a = placeArm(i, seed, u, v, pitch);
-      r = a.r;
+      const a = placeArm(i, seed, u, v);
+      // Dust rides the INNER edge of its arm: a quarter radian of phase
+      // inside the ridge, the same offset the lane shader uses.
+      r = a.ridgeR * Math.exp(-0.24 * GALAXY_PITCH) + a.off * 0.4;
       theta = a.theta;
-      spread = a.spread * 0.45 - 16;
+      spread = a.spread;
       color.setRGB(0.28 + w * 0.1, 0.14 + w * 0.06, 0.08);
       size = 2.0 + q * 3.2;
       bright = (0.14 + w * 0.2) * a.dim;
     } else if (kind === "cluster") {
-      const nAssoc = 52;
+      // OB associations: loose knots of young blue stars strung along the arms.
+      const nAssoc = 84;
       const aid = Math.floor(hash(i, seed + 3) * nAssoc);
       const aPick = hash(aid, 301);
-      const armAng = aPick < 0.47 ? 0 : aPick < 0.88 ? Math.PI : Math.PI * 0.5 + 0.2;
-      const along0 = 0.22 + Math.pow(hash(aid, 302), 0.9) * 0.68;
-      const aR = GALAXY_BAR_LEN + along0 * (GALAXY_RADIUS - GALAXY_BAR_LEN);
-      const aTh = GALAXY_ARM_ROT + armAng + Math.log(Math.max(aR, 10) / GALAXY_BAR_LEN) / pitch;
-      const aRad = 4 + Math.pow(hash(aid, 303), 2.4) * 26;
+      const arm = GALAXY_ARMS[aPick < 0.4 ? 0 : aPick < 0.8 ? 1 : aPick < 0.9 ? 2 : 3];
+      const rIn = GALAXY_BAR_LEN * 1.15;
+      const aR = rIn + Math.pow(hash(aid, 302), 0.8) * (GALAXY_RADIUS * arm.reach * 0.9 - rIn);
+      const aTh = armAngle(aR, arm.phase);
+      const aRad = 7 + Math.pow(hash(aid, 303), 2.2) * 20;
       // was *5.5, which smeared associations into ~35deg arcs across the disc
       const stretch = 1.1 + Math.pow(hash(aid, 305), 1.5) * 0.85;
       const u1 = Math.max(hash(i, seed + 55), 1e-4);
@@ -220,50 +284,68 @@ export function makeCloud(count: number, kind: CloudKind, seed: number): CloudBu
       spread = gy * aRad * 0.4;
       const fall = Math.exp(-(gx * gx * 0.22 + gy * gy * 0.55));
       const spec = hash(i, seed + 99);
-      if (spec < 0.2) color.setRGB(1, 0.42 + w * 0.2, 0.62 + w * 0.12);
-      else if (spec < 0.55) color.setRGB(0.62 + w * 0.12, 0.78, 1);
-      else color.setRGB(1, 0.94, 0.9);
-      size = 0.1 + Math.pow(q, 2.9) * 1.35;
-      bright = (0.3 + Math.pow(hash(i, seed + 58), 2.2) * 1.15) * fall;
+      if (spec < 0.12) color.setRGB(1, 0.42 + w * 0.2, 0.62 + w * 0.12);
+      else if (spec < 0.66) color.setRGB(0.6 + w * 0.12, 0.78, 1);
+      else color.setRGB(0.92, 0.94, 1);
+      size = 0.1 + Math.pow(q, 2.9) * 1.2;
+      // The same few hundred stars in a small association stack up into a
+      // solid white dash, so the tight ones are held back.
+      const packed = Math.min(1, Math.max(0.3, aRad / 20));
+      bright = (0.24 + Math.pow(hash(i, seed + 58), 2.2) * 0.95) * fall * packed;
     } else if (n < 0.1) {
-      r = Math.pow(u, 0.52) * GALAXY_RADIUS * 0.2;
-      theta = v * Math.PI * 2;
-      const g = vnoise(Math.cos(theta) * 1.4, Math.sin(theta) * 1.4);
-      r *= 0.75 + g * 0.65;
-      theta += (g - 0.5) * 0.45;
-      spread = (w - 0.5) * (6 + r * 0.28);
-      color.setRGB(1, 0.82 + w * 0.12, 0.48 + w * 0.1);
-      size = 0.35 + q * 0.85 + (1 - r / (GALAXY_RADIUS * 0.2)) * 0.5;
-      bright = (0.55 + w * 0.4) * (0.35 + g * 1.05);
-    } else if (n < 0.2) {
-      r = Math.pow(u, 0.5) * GALAXY_RADIUS;
-      theta = v * Math.PI * 2;
-      spread = (w - 0.5) * (48 + r * 0.12);
-      color.setRGB(0.62 + w * 0.12, 0.7 + w * 0.1, 0.92);
+      // The old bulge, drawn out along the bar.
+      r = Math.pow(hash2(i, seed + 1), 0.7) * GALAXY_RADIUS * 0.15;
+      theta = hash2(i, seed + 2) * Math.PI * 2;
+      // A plain ellipse. Its radius and brightness used to follow noise
+      // sampled around a circle, which gave the bulge lobes with straight
+      // edges where the noise cells met.
+      const ba = Math.cos(theta) * r * 1.55;
+      const bb = Math.sin(theta) * r * 0.72;
+      r = Math.hypot(ba, bb);
+      theta = GALAXY_BAR_ANGLE + Math.atan2(bb, ba);
+      spread = (w - 0.5) * (6 + r * 0.2);
+      color.setRGB(1, 0.86 + w * 0.08, 0.68 + w * 0.1);
+      // Small and faint: these should melt into the glow, not sit on it
+      // like scattered sand.
+      size = 0.18 + q * q * 0.6 + Math.max(0, 1 - r / (GALAXY_RADIUS * 0.2)) * 0.3;
+      bright = (0.2 + w * 0.22) * 0.85;
+    } else if (n < 0.24) {
+      // The smooth old disc between the arms: exponential, warm near the
+      // centre and blue-grey further out.
+      r = Math.min(-Math.log(1 - hash2(i, seed + 3) * 0.95) * GALAXY_RADIUS * 0.3, GALAXY_RADIUS);
+      theta = hash2(i, seed + 4) * Math.PI * 2;
+      spread = 0;
+      const t = Math.min(r / (GALAXY_RADIUS * 0.5), 1);
+      color.setRGB(1 - t * 0.38, 0.87 - t * 0.17 + w * 0.06, 0.72 + t * 0.2);
       size = 0.12 + Math.pow(q, 2.4) * 0.55;
-      bright = 0.06 + w * 0.1;
+      bright = 0.07 + w * 0.11;
     } else {
-      const a = placeArm(i, seed, u, v, pitch);
+      const a = placeArm(i, seed, u, v);
       r = a.r;
       theta = a.theta;
       spread = a.spread;
       const spec = hash(i, seed + 99);
       const flux = 0.26 + Math.pow(hash(i, seed + 101), 2.3) * 1.5;
       const inner = 1.0 - Math.min(r / GALAXY_RADIUS, 1);
-      if ((a.knot && spec < 0.35) || spec < 0.06) {
+      // Old warm stars thin out gradually with radius; there used to be a
+      // hard switch to gold inside 0.45 R, which read as a khaki disc.
+      const warmShare = Math.max(0, Math.min(1, (inner - 0.42) / 0.36)) * 0.6;
+      if (a.knot && spec < 0.3) {
+        // Pink only inside star-forming knots. It used to be 6% of every
+        // arm star as well, which scattered like confetti.
         color.setRGB(1, 0.3 + w * 0.16, 0.48 + w * 0.12);
-        size = 0.45 + Math.pow(q, 2.0) * 1.5;
-      } else if (inner > 0.55) {
-        color.setRGB(1, 0.86 + w * 0.08, 0.55 + w * 0.12);
-        size = 0.12 + Math.pow(q, 2.6) * 1.15;
-      } else if (spec < 0.55) {
-        color.setRGB(0.62 + w * 0.12, 0.78 + w * 0.12, 1);
+        size = 0.45 + Math.pow(q, 2.0) * 1.4;
+      } else if (hash(i, seed + 103) < warmShare) {
+        color.setRGB(1, 0.88 + w * 0.08, 0.7 + w * 0.1);
+        size = 0.12 + Math.pow(q, 2.6) * 1.0;
+      } else if (spec < 0.62) {
+        color.setRGB(0.6 + w * 0.12, 0.76 + w * 0.12, 1);
         size = 0.14 + Math.pow(q, 2.5) * 1.35;
       } else {
-        color.setRGB(0.95, 0.96, 1);
+        color.setRGB(0.93, 0.95, 1);
         size = 0.1 + Math.pow(q, 2.8) * 1.05;
       }
-      bright = flux * a.dim * (a.major ? 1.25 : 0.8) * (0.7 + inner * 0.5);
+      bright = flux * a.dim * (a.major ? 1.2 : a.spur ? 0.5 : 0.7) * (0.5 + inner * 0.85);
       if (a.knot) bright *= 1.25;
     }
 
@@ -279,8 +361,10 @@ export function makeCloud(count: number, kind: CloudKind, seed: number): CloudBu
     const bulge = Math.exp(-((r / (GALAXY_RADIUS * 0.2)) ** 2));
     const x = cx + Math.cos(theta) * r + Math.cos(theta + 1.57) * spread;
     const z = cz + Math.sin(theta) * r + Math.sin(theta + 1.57) * spread;
-    const thick = 5 + bulge * bulge * 38 + (1 - r / GALAXY_RADIUS) * 4;
-    let y = (hash(i, seed + 11) - 0.5) * thick;
+    // Two hashes summed: a peaked layer with thin wings, not a uniform slab
+    // with a flat top and bottom when the disc is seen edge-on.
+    const thick = 7 + bulge * bulge * 44 + (1 - r / GALAXY_RADIUS) * 5;
+    let y = (hash(i, seed + 11) + hash(i, seed + 12) - 1) * thick;
     let dx = x - cx;
     let dz = z - cz;
     const near = Math.hypot(dx, y, dz);
@@ -312,14 +396,20 @@ export function makeBar(count: number): CloudBuffers {
   const cx = GALAXY_CENTER.x;
   const cz = GALAXY_CENTER.z;
   for (let i = 0; i < count; i++) {
-    const u = hash(i, 71);
-    const v = hash(i, 73);
-    const w = hash(i, 79);
-    const q = hash(i, 83);
-    const along = (u - 0.5) * 1.55 * GALAXY_BAR_LEN;
-    const endFade = Math.exp(-((along / (GALAXY_BAR_LEN * 0.42)) ** 2));
-    let side = (v - 0.5) * (14 + endFade ** 1.15 * 64);
-    let y = (w - 0.5) * (8 + endFade ** 1.1 * 26);
+    // hash2, not hash: with the sine hash the bar's length, width and height
+    // were correlated and its stars fell into diagonal streaks.
+    const u = hash2(i, 71);
+    const v = hash2(i, 73);
+    const w = hash2(i, 79);
+    const q = hash2(i, 83);
+    // Longer and narrower than it was (1.55 long, 0.42 fade, 64 wide): that
+    // was nearly round, and a bar has to read as a bar.
+    const along = (u - 0.5) * 2.1 * GALAXY_BAR_LEN;
+    const endFade = Math.exp(-((along / (GALAXY_BAR_LEN * 0.55)) ** 2));
+    // Two hashes summed for width and height: a soft-edged spindle. One
+    // uniform hash gave the bar a ruled edge.
+    let side = (v + hash2(i, 74) - 1) * (14 + endFade ** 1.15 * 58);
+    let y = (w + hash2(i, 80) - 1) * (9 + endFade ** 1.1 * 30);
     let ax = along;
     const r0 = Math.hypot(ax, side, y);
     if (r0 < 12) {
@@ -332,7 +422,7 @@ export function makeBar(count: number): CloudBuffers {
     positions[i * 3 + 1] = y;
     positions[i * 3 + 2] = cz + ax * sa + side * ca;
     color.setRGB(1, 0.78 + q * 0.14, 0.4 + w * 0.1);
-    const bright = 0.04 + endFade ** 1.65 * 0.92;
+    const bright = 0.04 + endFade ** 1.65 * 0.7;
     colors[i * 3] = color.r * bright;
     colors[i * 3 + 1] = color.g * bright;
     colors[i * 3 + 2] = color.b * bright;

@@ -14,7 +14,6 @@ import { FRAME } from "@/lib/solar/frame-order";
 
 const TAN_HALF_FOV = Math.tan((42 / 2) * (Math.PI / 180));
 const overviewVec = new Vector3();
-const galaxyCamVec = new Vector3();
 const sgrCamVec = new Vector3();
 
 /**
@@ -38,6 +37,16 @@ function overviewFor(mode: ScaleMode, aspect: number) {
   return overviewVec.set(0, Math.sin(elev) * dist, Math.cos(elev) * dist);
 }
 const GALAXY_CAM = new Vector3(GALAXY_CENTER.x + 120, 1580, GALAXY_CENTER.z + 1180);
+// A tall screen stands further back to fit the disc across, and comes round
+// to the Sun's side of the galaxy. From the wide view's angle the Sun sat at
+// the right-hand edge of a phone, with "You are here" cut off by it; from
+// here it is below the centre, in the middle of the screen.
+const SUN_SIDE = Math.hypot(GALAXY_CENTER.x, GALAXY_CENTER.z);
+const GALAXY_CAM_TALL = new Vector3(
+  GALAXY_CENTER.x - (GALAXY_CENTER.x / SUN_SIDE) * 2400,
+  3250,
+  GALAXY_CENTER.z - (GALAXY_CENTER.z / SUN_SIDE) * 2400,
+);
 const ORIGIN = new Vector3(0, 0, 0);
 const destCam = new Vector3();
 const destTarget = new Vector3();
@@ -211,7 +220,7 @@ export function CameraRig() {
             .multiplyScalar(Math.min(2.8, fitDistance(15, SGR_CAM.distanceTo(SGR_LOOK), size.height) / SGR_CAM.distanceTo(SGR_LOOK)))
             .add(SGR_LOOK)
         : aspect < 1
-          ? galaxyCamVec.copy(GALAXY_CAM).sub(galaxyLook).multiplyScalar(1.7).add(galaxyLook)
+          ? GALAXY_CAM_TALL
           : GALAXY_CAM;
       const toLook = sgrASelected ? SGR_LOOK : galaxyLook;
       if (oc) {
