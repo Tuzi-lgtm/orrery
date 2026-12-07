@@ -376,16 +376,19 @@ const ARC_FRAG = /* glsl */ `
     // Three scales of detail down each thread: slow surges, knots, and a
     // fine bead that makes a thread sparkle rather than glow evenly.
     float k = uSeed + vThread;
-    float flow = noise(s * 7.0 + uTime * 0.5 + k) * 0.45
-      + noise(s * 26.0 + uTime * 1.0 + k * 3.0) * 0.35
-      + noise(s * 80.0 + uTime * 1.6 + k * 7.0) * 0.2;
-    flow = smoothstep(0.2, 0.85, flow);
+    float flow = noise(s * 6.0 + uTime * 0.5 + k) * 0.4
+      + noise(s * 22.0 + uTime * 1.0 + k * 3.0) * 0.3
+      + noise(s * 70.0 + uTime * 1.6 + k * 7.0) * 0.18
+      + noise(s * 190.0 + uTime * 2.4 + k * 13.0) * 0.12;
+    // A soft curve, so a thread brightens and fades along its length. The
+    // hard one it replaces chopped each thread into dashes.
+    flow = smoothstep(0.12, 0.9, flow);
     float feet = 0.55 + 0.45 * s;
     // Loops stand out against black at the edge of the disc. One aimed at
     // the camera is seen against the bright surface, where glowing gas adds
     // nothing but a pale smear, so let those go.
     float limb = 1.0 - smoothstep(0.3, 0.8, vToward);
-    float glow = core * (0.12 + 1.35 * flow) * feet * uAlpha * limb;
+    float glow = core * (0.3 + 1.15 * flow) * feet * uAlpha * limb;
     vec3 col = mix(vec3(1.0, 0.34, 0.012), vec3(1.0, 0.55, 0.12), flow * core);
     gl_FragColor = vec4(col * glow * uGain, 1.0);
   }
@@ -430,27 +433,36 @@ const ARCS: Arc[] = (() => {
 })();
 
 /** A loop on a unit sphere, feet either side of +X, arching outward. */
-function arcCurve(arc: Arc) {
+function arcCurve(arc: Arc, kink = 0, phase = 0) {
   const pts: Vector3[] = [];
-  const n = 36;
+  // Enough points that the kinks below survive as shape, not as corners.
+  const n = 120;
   for (let i = 0; i <= n; i++) {
     const s = i / n;
+    const top = Math.sin(Math.PI * s);
     const ang = (s - 0.5) * arc.spread;
-    const lift = 1 + arc.height * Math.sin(Math.PI * s) ** 0.75;
+    // A real thread is not a clean hoop: it wavers along its length. Three
+    // waves of different pitch, all pinned to zero at the feet.
+    const waver =
+      Math.sin(s * 19 + phase) * 0.5 +
+      Math.sin(s * 43 + phase * 1.7) * 0.3 +
+      Math.sin(s * 91 + phase * 2.9) * 0.2;
+    const side =
+      Math.sin(s * 23 + phase * 0.6) * 0.6 + Math.sin(s * 57 + phase * 2.1) * 0.4;
+    const lift = 1 + arc.height * (top ** 0.75 + kink * 0.09 * waver * top);
     // The lean tips the top of the loop sideways, out of its own plane.
-    const z = arc.lean * arc.height * Math.sin(Math.PI * s);
+    const z = arc.height * top * (arc.lean + kink * 0.1 * side);
     pts.push(new Vector3(Math.cos(ang) * lift, Math.sin(ang) * lift, z));
   }
   return new CatmullRomCurve3(pts);
 }
 
-/** A prominence is not one rope but a sheaf of them, nested and offset. */
 /**
  * How many threads make one prominence, and how each differs from the arc it
  * belongs to. Real ones are bundles of hair-fine filaments following
  * neighbouring field lines, not one rope.
  */
-const THREADS = 7;
+const THREADS = 11;
 
 function threadsFor(arc: Arc) {
   const rnd = mulberry(Math.floor(arc.seed * 1000) + 5);
@@ -459,7 +471,7 @@ function threadsFor(arc: Arc) {
     height: 1.05 - (j / (THREADS - 1)) * 0.6 + (rnd() - 0.5) * 0.12,
     lean: (rnd() - 0.5) * 0.9,
     spread: 0.82 + rnd() * 0.36,
-    thick: 0.28 + rnd() * 0.3,
+    thick: 0.16 + rnd() * 0.22,
     phase: rnd() * 40,
   }));
 }
@@ -493,12 +505,16 @@ function Prominence({ arc, index }: { arc: Arc; index: number }) {
     const cores: TubeGeometry[] = [];
     const halos: TubeGeometry[] = [];
     for (const k of threadsFor(arc)) {
-      const curve = arcCurve({
-        ...arc,
-        height: arc.height * k.height,
-        lean: arc.lean + k.lean,
-        spread: arc.spread * k.spread,
-      });
+      const curve = arcCurve(
+        {
+          ...arc,
+          height: arc.height * k.height,
+          lean: arc.lean + k.lean,
+          spread: arc.spread * k.spread,
+        },
+        1,
+        k.phase,
+      );
       const tag = (g: TubeGeometry) => {
         // Each thread carries its own offset so its knots of gas do not
         // line up with its neighbours'.
@@ -506,8 +522,10 @@ function Prominence({ arc, index }: { arc: Arc; index: number }) {
         g.setAttribute("aThread", new Float32BufferAttribute(new Float32Array(n).fill(k.phase), 1));
         return g;
       };
-      cores.push(tag(new TubeGeometry(curve, 64, arc.thick * k.thick, 5, false)));
-      halos.push(tag(new TubeGeometry(curve, 40, arc.thick * k.thick * 2.4, 5, false)));
+      // 150 steps along, 6 round: fine enough that a thread stays a smooth
+      // line when it fills the screen.
+      cores.push(tag(new TubeGeometry(curve, 150, arc.thick * k.thick, 6, false)));
+      halos.push(tag(new TubeGeometry(curve, 72, arc.thick * k.thick * 2.6, 5, false)));
     }
     const coreGeo = mergeGeometries(cores)!;
     const haloGeo = mergeGeometries(halos)!;
@@ -515,7 +533,7 @@ function Prominence({ arc, index }: { arc: Arc; index: number }) {
     return {
       coreGeo,
       haloGeo,
-      core: arcMaterial(arc.seed, 1.5, 2.6),
+      core: arcMaterial(arc.seed, 1.3, 2.4),
       halo: arcMaterial(arc.seed, 2.6, 0.3),
     };
   }, [arc]);

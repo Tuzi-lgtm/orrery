@@ -70,7 +70,9 @@ export function Scene() {
   return (
     <Canvas
       camera={{ position: [0, 26, 68], fov: 42, near: 0.08, far: 8000 }}
-      dpr={[1, 1.75]}
+      // Up to 2 device pixels per CSS pixel. At the old cap of 1.75 the
+      // hair-thin threads on the Sun broke up into steps on a phone screen.
+      dpr={[1, 2]}
       gl={{ antialias: true, alpha: false, powerPreference: "high-performance" }}
       onCreated={({ gl, camera }) => {
         gl.toneMappingExposure = 1.2;
