@@ -44,7 +44,10 @@ const destTarget = new Vector3();
 const galaxyLook = new Vector3(GALAXY_CENTER.x, 0, GALAXY_CENTER.z);
 const offset = new Vector3();
 const UP = new Vector3(0, 1, 0);
-const SGR_CAM = new Vector3(GALAXY_CENTER.x + 26, 9.5, GALAXY_CENTER.z + 20);
+// Low over the plane of the disc, about 8 degrees up, and far enough back
+// to hold the whole disc: the angle the film favours, where the far side of
+// the disc is seen arching over the shadow.
+const SGR_CAM = new Vector3(GALAXY_CENTER.x + 46, 8.2, GALAXY_CENTER.z + 36);
 const SGR_LOOK = new Vector3(GALAXY_CENTER.x, 0, GALAXY_CENTER.z);
 
 type OrbitLike = Object3D & {
@@ -202,9 +205,10 @@ export function CameraRig() {
         ? sgrCamVec
             .copy(SGR_CAM)
             .sub(SGR_LOOK)
-            // 6: the shadow and photon ring. Fitting the whole disc pushed the
-            // camera back far enough to show the edge of the lensing card.
-            .multiplyScalar(Math.min(1.35, fitDistance(6, SGR_CAM.distanceTo(SGR_LOOK), size.height) / SGR_CAM.distanceTo(SGR_LOOK)))
+            // 15: the shadow, the arc over it and the bright inner disc. On a
+            // tall phone that means standing well back; the hole's card is
+            // now big enough that its edge never comes into frame.
+            .multiplyScalar(Math.min(2.8, fitDistance(15, SGR_CAM.distanceTo(SGR_LOOK), size.height) / SGR_CAM.distanceTo(SGR_LOOK)))
             .add(SGR_LOOK)
         : aspect < 1
           ? galaxyCamVec.copy(GALAXY_CAM).sub(galaxyLook).multiplyScalar(1.7).add(galaxyLook)

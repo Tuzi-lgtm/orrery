@@ -121,7 +121,7 @@ export function Scene() {
               every frame just to return the input untouched. */}
           {galaxyView ? <GravityLensPass /> : null}
           <Bloom
-            luminanceThreshold={sgrASelected ? 0.8 : galaxyView ? 0.82 : 1.0}
+            luminanceThreshold={sgrASelected ? 0.9 : galaxyView ? 0.82 : 1.0}
             mipmapBlur
             intensity={sgrASelected ? 0.5 : galaxyView ? 0.55 : 0.68}
             radius={0.85}

@@ -592,7 +592,10 @@ export function MilkyWay() {
       {visible && showLabels ? (
         <>
           <group position={[GALAXY_CENTER.x, 0, GALAXY_CENTER.z]}>
-            <group ref={sgrStick} position={[0, 11, 0]}>
+            {/* The pointer and name are for finding the hole from afar. Once
+                it is selected the panel names it, and a line through the
+                frame only spoils the shot. */}
+            <group ref={sgrStick} position={[0, 11, 0]} visible={!sgrASelected}>
               <Line
                 points={[
                   [0, 0, 0],

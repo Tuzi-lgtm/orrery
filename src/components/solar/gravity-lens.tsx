@@ -103,7 +103,12 @@ export function GravityLensPass() {
     edge.copy(GALAXY_CENTER_VEC).addScaledVector(right, 5.2).project(camera);
     const rUv = Math.hypot(edge.x - ndc.x, edge.y - ndc.y) * 0.5;
     u.get("uRadius")!.value = Math.max(rUv, 0.006);
-    u.get("uK")!.value = 1;
+    // This pass bends the finished picture, which is right for the galaxy
+    // seen from afar, where the hole is a dot. Up close the hole traces its
+    // own bent light, disc and all, and bending that image a second time
+    // tore the disc into whorls. So hand over as the hole grows in frame.
+    const t = Math.min(1, Math.max(0, (rUv - 0.01) / 0.02));
+    u.get("uK")!.value = 1 - t * t * (3 - 2 * t);
   });
 
   return <GravityLens ref={ref} />;
