@@ -41,7 +41,7 @@ import { requestTexture } from "@/lib/solar/texture-client";
 import type { TextureKind } from "@/lib/solar/texture-paint";
 import { PlanetMaterial } from "./planet-material";
 import { usePick } from "./use-pick";
-import { Corona, SunMaterial } from "./sun-material";
+import { Prominences, SunMaterial } from "./sun-material";
 
 const scratch = { x: 0, y: 0, z: 0 };
 const dummy = new Object3D();
@@ -159,7 +159,18 @@ export function Star() {
         <sphereGeometry args={[radius, 64, 64]} />
         <SunMaterial />
       </mesh>
-      <Corona radius={radius} />
+      <Prominences radius={radius} />
+      {/* A plain soft glow hugging the disc. No structure on purpose: the
+          structure is the prominences, and they move. */}
+      <sprite scale={[radius * 3.6, radius * 3.6, 1]}>
+        <spriteMaterial
+          map={glowTex}
+          transparent
+          depthWrite={false}
+          blending={AdditiveBlending}
+          opacity={0.32}
+        />
+      </sprite>
       <sprite scale={[haze, haze, 1]}>
         <spriteMaterial
           map={glowTex}
