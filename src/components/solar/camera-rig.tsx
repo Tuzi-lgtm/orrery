@@ -148,8 +148,6 @@ export function CameraRig() {
       const p = bodyWorldPos.get(selectedId);
       if (p) lastPos.current.set(p.x, p.y, p.z);
     }
-    camera.far = galaxyView ? 8000 : scaleMode === "true" ? 900 : 400;
-    camera.updateProjectionMatrix();
   }, [selectedId, focusGen, galaxyView, sgrASelected, scaleMode]);
 
   const shift = useRef({ x: 0, y: 0 });
@@ -183,6 +181,18 @@ export function CameraRig() {
     }
     const overview = overviewFor(scaleMode, aspect);
     const maxOut = Math.max(scaleMode === "true" ? 520 : 150, overview.length() * 1.5);
+    if (!galaxyView) {
+      // The far plane has to clear the far side of Neptune's orbit from as
+      // far out as the camera is allowed to go. It was a fixed 900 (400 in
+      // orrery scale), which was fine for the old fixed wide shot; once the
+      // wide shot was fitted to the window a phone could pull back past it,
+      // and the far arc of the outer orbits was sliced off behind the Sun.
+      const far = maxOut + bodyOrbit(getBody("neptune"), scaleMode) * 1.3;
+      if (camera.far !== far) {
+        camera.far = far;
+        camera.updateProjectionMatrix();
+      }
+    }
 
     if (galaxyView) {
       camera.far = 8000;
