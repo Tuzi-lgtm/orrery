@@ -1,4 +1,5 @@
 import {
+  ChevronDown,
   Eye,
   EyeOff,
   Info,
@@ -11,7 +12,14 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import {
@@ -28,7 +36,12 @@ import {
   setSoundFocus,
   setSoundSpeed,
 } from "@/lib/solar/audio";
-import { galaxyTimeRef, orbitTimeRef, useSolar } from "@/lib/solar/store";
+import {
+  clearAreaRef,
+  galaxyTimeRef,
+  orbitTimeRef,
+  useSolar,
+} from "@/lib/solar/store";
 import { cn } from "@/lib/utils";
 
 /**
@@ -39,9 +52,14 @@ import { cn } from "@/lib/utils";
  */
 const keepFocus = (e: MouseEvent) => e.preventDefault();
 
-/** Bottom sheet below the `lg` breakpoint, docked right above it. */
+/**
+ * Three placements, and in none of them may the panel sit on the subject:
+ * a sheet across the bottom on a narrow screen, a card down the right edge on
+ * a phone held sideways (there is no height to spare for a sheet), and a card
+ * docked top right on a desktop.
+ */
 const PANEL =
-  "pointer-events-auto absolute inset-x-3 bottom-[7.5rem] mx-auto max-h-[38vh] max-w-xl overflow-y-auto rounded-2xl bg-surface/95 p-4 shadow-[var(--shadow-border)] backdrop-blur-sm sm:bottom-28 lg:inset-x-auto lg:top-24 lg:right-6 lg:bottom-auto lg:mx-0 lg:max-h-[calc(100dvh-12rem)] lg:w-80 lg:max-w-none lg:rounded-3xl lg:p-5";
+  "pointer-events-auto absolute inset-x-3 bottom-[7.5rem] mx-auto max-h-[52vh] max-w-xl overflow-y-auto rounded-2xl bg-surface/95 p-4 shadow-[var(--shadow-border)] backdrop-blur-sm sm:bottom-28 short:inset-x-auto! short:top-3! short:right-3! short:bottom-auto! short:mx-0! short:max-h-[calc(100dvh-6.75rem)]! short:w-72! lg:inset-x-auto lg:top-24 lg:right-6 lg:bottom-auto lg:mx-0 lg:max-h-[calc(100dvh-12rem)] lg:w-80 lg:max-w-none lg:rounded-3xl lg:p-5";
 
 /** Shared by the slider and the [ ] keys so the two cannot drift apart. */
 const MIN_SPEED = 0.25;
@@ -125,12 +143,58 @@ export function Hud({ ready }: { ready: boolean }) {
 
   const selected = selectedId ? BODIES.find((b) => b.id === selectedId) : null;
 
+  // Tell the camera which part of the window the open panel leaves clear, so
+  // it can put the subject there instead of behind the panel. Measured from
+  // the real layout rather than guessed from breakpoints: the panel is a
+  // bottom sheet, a side card or a docked card depending on the screen, and
+  // it changes height when "More facts" is opened.
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const measure = () => {
+      const panel = el.querySelector<HTMLElement>("[data-panel]");
+      if (!panel) {
+        clearAreaRef.current = null;
+        return;
+      }
+      const W = window.innerWidth;
+      const H = window.innerHeight;
+      const p = panel.getBoundingClientRect();
+      const head = el.querySelector("[data-hud-title]")?.getBoundingClientRect();
+      const foot = el.querySelector("[data-hud-bar]")?.getBoundingClientRect();
+      const list = el.querySelector("nav")?.getBoundingClientRect();
+      const top = head ? head.bottom : 0;
+      const bottom = foot ? foot.top : H;
+      if (p.width > W * 0.7) {
+        // Sheet across the bottom: the clear band is between title and sheet.
+        clearAreaRef.current = { x: 0, y: top, w: W, h: Math.max(40, p.top - top) };
+      } else {
+        // Card on the right: clear from the world list (if it is a column on
+        // the left) across to the card.
+        const left = list && list.width < W * 0.5 && list.height > 0 ? list.right : 0;
+        const y = H < 520 ? top : 0;
+        clearAreaRef.current = { x: left, y, w: Math.max(40, p.left - left), h: bottom - y };
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    const panel = el.querySelector("[data-panel]");
+    if (panel) ro.observe(panel);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [selectedId, moonName, aboutOpen, sgrASelected, showWorldList, galaxyView]);
+
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 text-fg">
+    <div ref={root} className="pointer-events-none absolute inset-0 z-10 text-fg">
       {/* Soft scrim: the title and mode pills sit over the scene, and without
           it they vanish whenever the Sun or an orbit line passes behind. */}
       <header className="pointer-events-auto flex items-start justify-between gap-4 bg-gradient-to-b from-bg/80 via-bg/40 to-transparent p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-8 sm:p-6 sm:pb-10">
-        <div>
+        <div data-hud-title>
           <h1 className="font-display text-3xl leading-none tracking-tight sm:text-4xl">
             Orrery
           </h1>
@@ -243,9 +307,9 @@ export function Hud({ ready }: { ready: boolean }) {
       ) : sgrASelected ? (
         <SgrAPanel />
       ) : selected && moonName ? (
-        <MoonPanel parentId={selected.id} name={moonName} />
+        <MoonPanel key={moonName} parentId={selected.id} name={moonName} />
       ) : selected ? (
-        <InfoPanel bodyId={selected.id} />
+        <InfoPanel key={selected.id} bodyId={selected.id} />
       ) : null}
 
       {ready && hintVisible && !selectedId && !galaxyView ? (
@@ -260,7 +324,7 @@ export function Hud({ ready }: { ready: boolean }) {
       ) : null}
 
       <footer className="pointer-events-auto absolute inset-x-0 bottom-0 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-5">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl bg-surface/90 p-3 shadow-[var(--shadow-border)] sm:flex-nowrap sm:gap-4 sm:rounded-3xl sm:p-3 sm:pl-4">
+        <div data-hud-bar className="mx-auto flex max-w-3xl flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl bg-surface/90 p-3 shadow-[var(--shadow-border)] sm:flex-nowrap sm:gap-4 sm:rounded-3xl sm:p-3 sm:pl-4">
           <div className="flex items-center gap-2">
             <Button
               type="button"
@@ -400,26 +464,13 @@ function InfoPanel({ bodyId }: { bodyId: BodyId }) {
   if (!body) return null;
 
   return (
-    <aside className={PANEL}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-[0.65rem] font-medium tracking-[0.16em] text-muted uppercase">
-            {KIND_LABEL[body.kind]}
-          </p>
-          <h2 className="font-display text-3xl leading-tight tracking-tight">
-            {body.name}
-          </h2>
-        </div>
-        <button
-          type="button"
-          onClick={() => select(null)}
-          className="size-9 rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-fg"
-          aria-label="Close panel"
-        >
-          ×
-        </button>
-      </div>
-      <p className="mt-3 text-sm leading-relaxed text-muted">{body.fact}</p>
+    <PanelShell
+      kicker={<>{KIND_LABEL[body.kind]}</>}
+      title={<>{body.name}</>}
+      onClose={() => select(null)}
+      closeLabel="Close panel"
+      summary={<>{body.fact}</>}
+    >
       <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
         {body.realDistanceAu === 0 ? null : (
           <Stat
@@ -469,7 +520,7 @@ function InfoPanel({ bodyId }: { bodyId: BodyId }) {
           Known moons as of {MOONS_AS_OF}. The count still grows.
         </p>
       ) : null}
-    </aside>
+    </PanelShell>
   );
 }
 
@@ -480,26 +531,13 @@ function MoonPanel({ parentId, name }: { parentId: BodyId; name: string }) {
   if (!moon) return null;
 
   return (
-    <aside className={PANEL}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-[0.65rem] font-medium tracking-[0.16em] text-muted uppercase">
-            Moon of {parent.name}
-          </p>
-          <h2 className="font-display text-3xl leading-tight tracking-tight">
-            {moon.name}
-          </h2>
-        </div>
-        <button
-          type="button"
-          onClick={() => selectMoon(parentId, null)}
-          className="size-9 rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-fg"
-          aria-label={`Back to ${parent.name}`}
-        >
-          ×
-        </button>
-      </div>
-      <p className="mt-3 text-sm leading-relaxed text-muted">{moon.fact}</p>
+    <PanelShell
+      kicker={<>Moon of {parent.name}</>}
+      title={<>{moon.name}</>}
+      onClose={() => selectMoon(parentId, null)}
+      closeLabel={`Back to ${parent.name}`}
+      summary={<>{moon.fact}</>}
+    >
       <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
         <Stat
           label="Diameter"
@@ -511,7 +549,7 @@ function MoonPanel({ parentId, name }: { parentId: BodyId; name: string }) {
           value={`${moon.realPeriodDays} Earth days`}
         />
       </dl>
-    </aside>
+    </PanelShell>
   );
 }
 
@@ -525,25 +563,13 @@ function AboutPanel() {
   });
 
   return (
-    <aside className={PANEL}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-[0.65rem] font-medium tracking-[0.16em] text-muted uppercase">
-            About this model
-          </p>
-          <h2 className="font-display text-3xl leading-tight tracking-tight">
-            What is real here
-          </h2>
-        </div>
-        <button
-          type="button"
-          onClick={() => setAboutOpen(false)}
-          className="size-9 rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-fg"
-          aria-label="Close panel"
-        >
-          ×
-        </button>
-      </div>
+    <PanelShell
+      kicker={<>About this model</>}
+      title={<>What is real here</>}
+      onClose={() => setAboutOpen(false)}
+      closeLabel="Close panel"
+      startOpen
+    >
       <dl className="mt-3 space-y-3 text-sm leading-relaxed">
         <AboutRow term="Positions">
           The planets start where they really are today, {today}. The shape
@@ -571,7 +597,7 @@ function AboutPanel() {
         Imagery: NASA, JPL, USGS, Johns Hopkins APL, Space Science Institute.
         NASA does not endorse this site.
       </p>
-    </aside>
+    </PanelShell>
   );
 }
 
@@ -604,37 +630,89 @@ function SgrAPanel() {
   const selectSgrA = useSolar((s) => s.selectSgrA);
 
   return (
-    <aside className={PANEL}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-[0.65rem] font-medium tracking-[0.16em] text-muted uppercase">
-            Supermassive black hole
-          </p>
-          <h2 className="font-display text-3xl leading-tight tracking-tight">
-            Sagittarius A*
-          </h2>
-        </div>
-        <button
-          type="button"
-          onClick={() => selectSgrA(false)}
-          className="size-9 rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-fg"
-          aria-label="Close panel"
-        >
-          ×
-        </button>
-      </div>
-      <p className="mt-3 text-sm leading-relaxed text-muted">
-        The true center of the Milky Way. A black hole about four million times
+    <PanelShell
+      kicker={<>Supermassive black hole</>}
+      title={<>Sagittarius A*</>}
+      onClose={() => selectSgrA(false)}
+      closeLabel="Close panel"
+      summary={<>The true center of the Milky Way. A black hole about four million times
         the Sun’s mass, wrapped in a dense nuclear star cluster. You would not
         see a yellow star — only the glow of stars and hot gas around an event
-        horizon.
-      </p>
+        horizon.</>}
+    >
       <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
         <Stat label="Distance" value="26,000 ly" />
         <Stat label="Mass" value="4.3 million Suns" />
         <Stat label="Event horizon" value="~25 million km" />
         <Stat label="First imaged" value="2022" />
       </dl>
+    </PanelShell>
+  );
+}
+
+/**
+ * The frame every panel shares. On a narrow screen it opens short (name, two
+ * lines, a "More" button) so the thing it describes stays in view; the rest
+ * is one tap away. On a desktop there is room, so it is always open in full.
+ */
+function PanelShell({
+  kicker,
+  title,
+  onClose,
+  closeLabel,
+  summary,
+  startOpen = false,
+  children,
+}: {
+  kicker: ReactNode;
+  title: ReactNode;
+  onClose: () => void;
+  closeLabel: string;
+  summary?: ReactNode;
+  startOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(startOpen);
+  return (
+    <aside className={PANEL} data-panel data-open={open}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-[0.65rem] font-medium tracking-[0.16em] text-muted uppercase">
+            {kicker}
+          </p>
+          <h2 className="font-display text-3xl leading-tight tracking-tight">
+            {title}
+          </h2>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="size-11 rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-fg lg:size-9"
+          aria-label={closeLabel}
+        >
+          ×
+        </button>
+      </div>
+      {summary ? (
+        <p
+          className={cn(
+            "mt-2 text-sm leading-relaxed text-muted lg:mt-3",
+            open ? "" : "line-clamp-2 lg:line-clamp-none",
+          )}
+        >
+          {summary}
+        </p>
+      ) : null}
+      <div className={open ? "block" : "hidden lg:block"}>{children}</div>
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="mt-2 flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-bg/50 text-xs tracking-[0.12em] text-muted uppercase transition-colors duration-150 hover:text-fg lg:hidden"
+      >
+        {open ? "Less" : "More facts"}
+        <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
+      </button>
     </aside>
   );
 }

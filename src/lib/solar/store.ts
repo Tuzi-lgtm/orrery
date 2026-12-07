@@ -115,6 +115,16 @@ export const useSolar = create<SolarState>((set) => ({
   dismissHint: () => set({ hintVisible: false }),
 }));
 
+/**
+ * The part of the window an open panel leaves clear, in CSS pixels, or null
+ * when no panel is open. The HUD measures it; the camera frames the subject
+ * into it. A plain ref, not state: it changes with layout, and nothing needs
+ * to re-render when it does.
+ */
+export const clearAreaRef: {
+  current: { x: number; y: number; w: number; h: number } | null;
+} = { current: null };
+
 export const simTimeRef = { current: 0 };
 /**
  * Time that drives orbital position only. It runs with `simTimeRef` until a

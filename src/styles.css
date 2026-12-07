@@ -2,6 +2,9 @@
 @import "@fontsource-variable/outfit";
 @import "@fontsource/instrument-serif";
 
+/* A phone on its side: plenty of width, almost no height. */
+@custom-variant short (@media (max-height: 520px));
+
 @theme {
   --color-bg: #050508;
   --color-surface: #121218;
