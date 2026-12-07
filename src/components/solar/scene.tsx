@@ -1,12 +1,13 @@
 import { OrbitControls, Stars } from "@react-three/drei";
-import { Canvas, useThree } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import {
   Bloom,
   EffectComposer,
   ToneMapping,
 } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useRef } from "react";
+import type { Group } from "three";
 import { useSolar } from "@/lib/solar/store";
 import {
   AsteroidBelt,
@@ -25,6 +26,39 @@ function CameraFar({ far }: { far: number }) {
     camera.updateProjectionMatrix();
   }, [camera, far]);
   return null;
+}
+
+/**
+ * Background stars, kept centred on the camera.
+ *
+ * They are a shell of points 140 to 200 units out, drawn larger the nearer
+ * they are. Fixed round the Sun, that shell was scenery the camera could fly
+ * into: once the wide shot was fitted to the window a phone sits 200 or more
+ * units out, inside the shell, and the nearest stars swelled into soft discs
+ * that slid past as you turned. Carried with the camera they stay at a
+ * constant distance, so they hold their size and do not shift when you move,
+ * which is how real stars behave.
+ */
+function StarField({ visible }: { visible: boolean }) {
+  const group = useRef<Group>(null);
+  // Default priority: after the camera rig has moved the camera this frame,
+  // before the frame is drawn.
+  useFrame(({ camera }) => {
+    group.current?.position.copy(camera.position);
+  });
+  return (
+    <group ref={group} visible={visible}>
+      <Stars
+        radius={140}
+        depth={60}
+        count={4500}
+        factor={3.2}
+        saturation={0}
+        fade
+        speed={0.35}
+      />
+    </group>
+  );
 }
 
 export function Scene() {
@@ -56,17 +90,7 @@ export function Scene() {
       <hemisphereLight
         args={["#c5cdd8", "#0a080c", galaxyView ? 0.12 : selectedId ? 0.02 : 0.12]}
       />
-      <group visible={!galaxyView}>
-        <Stars
-          radius={140}
-          depth={60}
-          count={4500}
-          factor={3.2}
-          saturation={0}
-          fade
-          speed={0.35}
-        />
-      </group>
+      <StarField visible={!galaxyView} />
       <Suspense fallback={null}>
         <CameraFar far={8000} />
         <SimulationClock />
