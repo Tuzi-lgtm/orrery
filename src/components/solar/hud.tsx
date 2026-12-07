@@ -10,10 +10,16 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type MouseEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
-import { BODIES, EARTH, KIND_LABEL, type BodyId } from "@/lib/solar/bodies";
+import {
+  BODIES,
+  EARTH,
+  KIND_LABEL,
+  MOONS_AS_OF,
+  type BodyId,
+} from "@/lib/solar/bodies";
 import {
   playFocusWhoosh,
   setSoundEnabled,
@@ -22,6 +28,14 @@ import {
 } from "@/lib/solar/audio";
 import { galaxyTimeRef, simTimeRef, useSolar } from "@/lib/solar/store";
 import { cn } from "@/lib/utils";
+
+/**
+ * Stops a mouse click from leaving focus on a toggle. A focused pill kept its
+ * focus ring after the view changed, so two pills looked selected, and the
+ * next Space press both paused the clock and re-pressed the pill. Keyboard
+ * focus (Tab) is untouched.
+ */
+const keepFocus = (e: MouseEvent) => e.preventDefault();
 
 /** Shared by the slider and the [ ] keys so the two cannot drift apart. */
 const MIN_SPEED = 0.25;
@@ -112,6 +126,7 @@ export function Hud() {
             <div className="inline-flex rounded-full bg-surface p-0.5 shadow-[var(--shadow-border)]">
               <button
                 type="button"
+                onMouseDown={keepFocus}
                 onClick={() => setScaleMode("visual")}
                 className={cn(
                   "h-7 rounded-full px-2.5 text-[0.65rem] font-medium tracking-[0.12em] uppercase transition-colors duration-150",
@@ -124,6 +139,7 @@ export function Hud() {
               </button>
               <button
                 type="button"
+                onMouseDown={keepFocus}
                 onClick={() => setScaleMode("true")}
                 className={cn(
                   "h-7 rounded-full px-2.5 text-[0.65rem] font-medium tracking-[0.12em] uppercase transition-colors duration-150",
@@ -137,6 +153,7 @@ export function Hud() {
             </div>
             <button
               type="button"
+              onMouseDown={keepFocus}
               onClick={() => setGalaxyView(!galaxyView)}
               aria-pressed={galaxyView}
               className={cn(
@@ -160,7 +177,8 @@ export function Hud() {
         </div>
       </header>
 
-      {showWorldList ? (
+      {/* The list names planets; in the galaxy view there are none to pick. */}
+      {showWorldList && !galaxyView ? (
         <nav
           aria-label="Worlds"
           className="pointer-events-auto absolute top-28 bottom-36 left-0 flex w-32 flex-col justify-center gap-0.5 pl-[max(0.75rem,env(safe-area-inset-left))] pr-1 sm:top-24 sm:w-44 sm:px-4"
@@ -169,6 +187,7 @@ export function Hud() {
             <button
               key={body.id}
               type="button"
+              onMouseDown={keepFocus}
               onClick={() => select(body.id === selectedId ? null : body.id)}
               className={cn(
                 "flex h-8 items-center gap-2 rounded-md px-2 text-left text-xs transition-colors duration-150 sm:h-9 sm:text-sm",
@@ -380,6 +399,11 @@ function InfoPanel({ bodyId }: { bodyId: BodyId }) {
         <Stat label="Diameter" value={formatKm(body.realDiameterKm)} />
         <Stat label="Moons" value={body.moons === 0 ? "None" : String(body.moons)} />
       </dl>
+      {body.moons > 1 ? (
+        <p className="mt-2 text-[0.65rem] text-subtle">
+          Known moons as of {MOONS_AS_OF}. The count still grows.
+        </p>
+      ) : null}
     </aside>
   );
 }
@@ -415,9 +439,9 @@ function SgrAPanel() {
       </p>
       <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
         <Stat label="Distance" value="26,000 ly" />
-        <Stat label="Mass" value="4.3 M☉ × 10⁶" />
-        <Stat label="Event horizon" value="~25 M km" />
-        <Stat label="From Earth" value="8.2 kpc" />
+        <Stat label="Mass" value="4.3 million Suns" />
+        <Stat label="Event horizon" value="~25 million km" />
+        <Stat label="First imaged" value="2022" />
       </dl>
     </aside>
   );
@@ -434,8 +458,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
+/** Exact, with thousands separators: "4,879 km", not "5 k km". */
 function formatKm(km: number) {
-  if (km >= 1_000_000) return `${(km / 1_000_000).toFixed(2)} M km`;
-  if (km >= 1000) return `${Math.round(km / 1000)} k km`;
-  return `${km} km`;
+  return `${km.toLocaleString("en-US")} km`;
 }

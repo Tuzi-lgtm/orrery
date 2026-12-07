@@ -178,8 +178,8 @@ export const BODIES: BodyDef[] = [
     realDistanceAu: 5.2,
     realPeriodDays: 4_333,
     realDiameterKm: 139_820,
-    moons: 95,
-    fact: "A failed star of hydrogen and helium. The Great Red Spot is a storm older than recorded history.",
+    moons: 115,
+    fact: "The largest planet, a ball of hydrogen and helium with no solid surface. The Great Red Spot is a storm wider than Earth, watched for at least 190 years.",
     textureSeed: 71,
     satellites: [
       { name: "Io", orbit: 2.55, radius: 0.08, period: 2.1, color: "#e0c46a", phase: 0.2 },
@@ -204,7 +204,7 @@ export const BODIES: BodyDef[] = [
     realDistanceAu: 9.58,
     realPeriodDays: 10_759,
     realDiameterKm: 116_460,
-    moons: 146,
+    moons: 293,
     fact: "The ringed giant. Ice and dust orbit in a sheet thin enough to vanish when seen edge-on.",
     textureSeed: 88,
     rings: { inner: 1.45, outer: 2.45 },
@@ -228,7 +228,7 @@ export const BODIES: BodyDef[] = [
     realDistanceAu: 19.2,
     realPeriodDays: 30_687,
     realDiameterKm: 50_724,
-    moons: 28,
+    moons: 29,
     fact: "An ice giant rolled onto its side. Seasons last decades, and the rings stand almost vertical.",
     textureSeed: 101,
     rings: { inner: 1.35, outer: 1.7 },
@@ -257,6 +257,14 @@ export const BODIES: BodyDef[] = [
     ],
   },
 ];
+
+/**
+ * Moon counts keep climbing as surveys find small irregular satellites, and
+ * sources disagree by a dozen at any moment. These are the counts of moons
+ * with announced orbits, read 2026-12-06; the panel shows the date so a stale
+ * number is visibly stale rather than silently wrong.
+ */
+export const MOONS_AS_OF = "Dec 2026";
 
 export const PLANETS = BODIES.filter((b) => b.id !== "sun");
 export const SUN = BODIES[0]!;
