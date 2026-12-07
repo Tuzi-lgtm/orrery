@@ -334,8 +334,10 @@ const ARC_VERT = /* glsl */ `
     // so the rope of gas never holds one clean curve.
     float top = sin(3.14159265 * uv.x);
     vThread = aThread;
-    float sway = sin(uv.x * 11.0 + uTime * 0.5 + uSeed + aThread) + 0.6 * sin(uv.x * 23.0 - uTime * 0.8 + uSeed * 2.0 + aThread * 1.7);
-    p += normal * sway * 0.007 * top * uGrow;
+    // One slow swell along the thread. Neighbouring threads are only a
+    // little out of step, so the sheaf moves together.
+    float sway = sin(uv.x * 5.0 + uTime * 0.4 + uSeed + aThread * 0.15);
+    p += normal * sway * 0.006 * top * uGrow;
     p *= 1.0 + 0.01 * sin(uv.x * 7.0 - uTime * 0.35 + uSeed) * top * uGrow;
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     vNormalV = normalize(normalMatrix * normal);
@@ -376,10 +378,9 @@ const ARC_FRAG = /* glsl */ `
     // Three scales of detail down each thread: slow surges, knots, and a
     // fine bead that makes a thread sparkle rather than glow evenly.
     float k = uSeed + vThread;
-    float flow = noise(s * 6.0 + uTime * 0.5 + k) * 0.4
-      + noise(s * 22.0 + uTime * 1.0 + k * 3.0) * 0.3
-      + noise(s * 70.0 + uTime * 1.6 + k * 7.0) * 0.18
-      + noise(s * 190.0 + uTime * 2.4 + k * 13.0) * 0.12;
+    float flow = noise(s * 4.0 + uTime * 0.45 + k) * 0.6
+      + noise(s * 13.0 + uTime * 0.9 + k * 3.0) * 0.3
+      + noise(s * 40.0 + uTime * 1.4 + k * 7.0) * 0.1;
     // A soft curve, so a thread brightens and fades along its length. The
     // hard one it replaces chopped each thread into dashes.
     flow = smoothstep(0.12, 0.9, flow);
@@ -388,7 +389,7 @@ const ARC_FRAG = /* glsl */ `
     // the camera is seen against the bright surface, where glowing gas adds
     // nothing but a pale smear, so let those go.
     float limb = 1.0 - smoothstep(0.3, 0.8, vToward);
-    float glow = core * (0.3 + 1.15 * flow) * feet * uAlpha * limb;
+    float glow = core * (0.45 + 0.95 * flow) * feet * uAlpha * limb;
     vec3 col = mix(vec3(1.0, 0.34, 0.012), vec3(1.0, 0.55, 0.12), flow * core);
     gl_FragColor = vec4(col * glow * uGain, 1.0);
   }
@@ -441,17 +442,14 @@ function arcCurve(arc: Arc, kink = 0, phase = 0) {
     const s = i / n;
     const top = Math.sin(Math.PI * s);
     const ang = (s - 0.5) * arc.spread;
-    // A real thread is not a clean hoop: it wavers along its length. Three
-    // waves of different pitch, all pinned to zero at the feet.
-    const waver =
-      Math.sin(s * 19 + phase) * 0.5 +
-      Math.sin(s * 43 + phase * 1.7) * 0.3 +
-      Math.sin(s * 91 + phase * 2.9) * 0.2;
-    const side =
-      Math.sin(s * 23 + phase * 0.6) * 0.6 + Math.sin(s * 57 + phase * 2.1) * 0.4;
-    const lift = 1 + arc.height * (top ** 0.75 + kink * 0.09 * waver * top);
+    // A real thread is not a clean hoop, but nor is it crumpled: it carries
+    // one or two long, lazy bends. Short-pitched wiggle here shredded each
+    // arc into noise, where the reference shows smooth combed strands.
+    const waver = Math.sin(s * 4.5 + phase) * 0.7 + Math.sin(s * 9 + phase * 1.7) * 0.3;
+    const side = Math.sin(s * 3.5 + phase * 0.6) * 0.75 + Math.sin(s * 8 + phase * 2.1) * 0.25;
+    const lift = 1 + arc.height * (top ** 0.75 + kink * 0.05 * waver * top);
     // The lean tips the top of the loop sideways, out of its own plane.
-    const z = arc.height * top * (arc.lean + kink * 0.1 * side);
+    const z = arc.height * top * (arc.lean + kink * 0.07 * side);
     pts.push(new Vector3(Math.cos(ang) * lift, Math.sin(ang) * lift, z));
   }
   return new CatmullRomCurve3(pts);
@@ -469,8 +467,10 @@ function threadsFor(arc: Arc) {
   return Array.from({ length: THREADS }, (_, j) => ({
     // Nested: the outer threads arch highest, the inner ones sit low.
     height: 1.05 - (j / (THREADS - 1)) * 0.6 + (rnd() - 0.5) * 0.12,
-    lean: (rnd() - 0.5) * 0.9,
-    spread: 0.82 + rnd() * 0.36,
+    // Close to parallel, so the threads lie combed side by side rather
+    // than crossing each other.
+    lean: (rnd() - 0.5) * 0.4,
+    spread: 0.9 + rnd() * 0.2,
     thick: 0.16 + rnd() * 0.22,
     phase: rnd() * 40,
   }));
