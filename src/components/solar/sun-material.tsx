@@ -88,18 +88,25 @@ const fragment = /* glsl */ `
     // granule tops run to a warm white. The old version multiplied a similar
     // ramp by a (2.8, 2.25, 1.35) tint, which clipped red and green on every
     // pixel and left a flat lemon disc.
-    vec3 lane = vec3(0.86, 0.26, 0.03);
-    vec3 body = vec3(1.0, 0.56, 0.12);
-    vec3 top = vec3(1.0, 0.9, 0.62);
-    vec3 col = mix(lane, body, smoothstep(0.42, 0.7, heat));
-    col = mix(col, top, smoothstep(0.7, 0.94, heat));
+    // Same fire as the prominences: deep orange gas, running to a warm
+    // white only on the hottest granule tops. Graded paler than them, the
+    // disc looked like a cream ball with flames stuck on.
+    vec3 lane = vec3(0.62, 0.13, 0.015);
+    vec3 body = vec3(1.0, 0.36, 0.05);
+    vec3 top = vec3(1.0, 0.74, 0.34);
+    vec3 col = mix(lane, body, smoothstep(0.52, 0.76, heat));
+    col = mix(col, top, smoothstep(0.74, 0.9, heat));
+    // The hottest cells go past white, so they bloom the way the bright
+    // knots in the arcs do. Kept to small patches: a whole disc at this
+    // level tone-maps to cream.
+    col *= 1.0 + 1.8 * smoothstep(0.78, 0.93, heat);
 
     // Limb darkening. We see deeper, hotter gas at the centre of the disc
     // than at the edge, so the edge is dimmer and redder. This is what makes
     // a star read as a sphere rather than a sticker.
     float mu = clamp(dot(normalize(vNormalV), normalize(vViewV)), 0.0, 1.0);
     vec3 limb = vec3(pow(mu, 0.28), pow(mu, 0.52), pow(mu, 0.9));
-    col *= mix(vec3(0.22, 0.12, 0.05), vec3(1.0), limb);
+    col *= mix(vec3(0.3, 0.1, 0.03), vec3(1.0), limb);
 
     gl_FragColor = vec4(col * uGain, 1.0);
   }
@@ -112,7 +119,7 @@ export function SunMaterial() {
       uTime: { value: 0 },
       // Above 1 on purpose: the frame is tone mapped, so the centre of the
       // disc rolls off to white while the limb keeps its colour.
-      uGain: { value: 1.45 },
+      uGain: { value: 1.6 },
     }),
     [],
   );
@@ -300,7 +307,7 @@ function Prominence({ arc, index }: { arc: Arc; index: number }) {
     });
     return {
       strands,
-      core: arcMaterial(arc.seed, 1.4, 2.4),
+      core: arcMaterial(arc.seed, 1.4, 2.0),
       halo: arcMaterial(arc.seed, 2.6, 0.7),
     };
   }, [arc]);
