@@ -36,16 +36,21 @@ function overviewFor(mode: ScaleMode, aspect: number) {
   const elev = (wide ? 30 : 52) * (Math.PI / 180);
   return overviewVec.set(0, Math.sin(elev) * dist, Math.cos(elev) * dist);
 }
-const GALAXY_CAM = new Vector3(GALAXY_CENTER.x + 120, 1580, GALAXY_CENTER.z + 1180);
-// A tall screen stands further back to fit the disc across, and comes round
-// to the Sun's side of the galaxy. From the wide view's angle the Sun sat at
-// the right-hand edge of a phone, with "You are here" cut off by it; from
-// here it is below the centre, in the middle of the screen.
+// A low three-quarter view, about 27 degrees above the disc and close enough
+// that the near rim runs out of the bottom of the frame. It was 53 degrees and
+// further back: a plan view, which shows the arms and hides that the galaxy
+// has any depth.
+const GALAXY_CAM = new Vector3(GALAXY_CENTER.x + 130, 660, GALAXY_CENTER.z + 1300);
+// A tall screen comes round to the Sun's side of the galaxy and looks along
+// it: the Sun and "You are here" in the foreground below the centre, the far
+// side receding above. The disc is wider than the screen on purpose. Fitted
+// across a phone it is a small band in a black frame, and nothing about that
+// says large.
 const SUN_SIDE = Math.hypot(GALAXY_CENTER.x, GALAXY_CENTER.z);
 const GALAXY_CAM_TALL = new Vector3(
-  GALAXY_CENTER.x - (GALAXY_CENTER.x / SUN_SIDE) * 2400,
-  3250,
-  GALAXY_CENTER.z - (GALAXY_CENTER.z / SUN_SIDE) * 2400,
+  GALAXY_CENTER.x - (GALAXY_CENTER.x / SUN_SIDE) * 1950,
+  1500,
+  GALAXY_CENTER.z - (GALAXY_CENTER.z / SUN_SIDE) * 1950,
 );
 const ORIGIN = new Vector3(0, 0, 0);
 const destCam = new Vector3();

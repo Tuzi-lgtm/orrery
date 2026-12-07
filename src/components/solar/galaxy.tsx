@@ -3,6 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useRef, useState } from "react";
 import {
   AdditiveBlending,
+  BackSide,
   BufferGeometry,
   DoubleSide,
   Group,
@@ -78,12 +79,14 @@ function GalaxyCloud({
   opacity,
   fadeRef,
   additive = true,
+  renderOrder = 0,
 }: {
   geometry: BufferGeometry;
   size: number;
   opacity: number;
   fadeRef: { current: number };
   additive?: boolean;
+  renderOrder?: number;
 }) {
   const mat = useRef<ShaderMaterial>(null);
   useFrame(() => {
@@ -93,7 +96,7 @@ function GalaxyCloud({
     m.uniforms.uOpacity.value = opacity * fadeRef.current;
   });
   return (
-    <points geometry={geometry}>
+    <points geometry={geometry} renderOrder={renderOrder}>
       <shaderMaterial
         ref={mat}
         vertexShader={STAR_VERT}
@@ -172,6 +175,20 @@ float wig(float lr, float ang) {
   return 0.14 * sin(5.0 * lr + 2.0 * ang + 1.7) + 0.08 * sin(11.0 * lr - 3.0 * ang + 1.3);
 }
 
+// The arms at one point of the disc, without the noise: cheap enough to ask
+// for again above and below the sheet.
+float armsLite(vec2 p) {
+  float r = length(p);
+  float lr = log(max(r, 1.0) / uBarLen);
+  float ang = atan(p.y, p.x);
+  float m = mod(ang - uRot - lr / uPitch - wig(lr, ang), PI);
+  float sMaj = m > PI * 0.5 ? m - PI : m;
+  float sMin = m - PI * 0.5;
+  float major = exp(-pow(sMaj / 0.70, 2.0)) * 0.5 + exp(-pow(sMaj / 0.27, 2.0));
+  float minor = exp(-pow(sMin / 0.24, 2.0)) * (1.0 - smoothstep(540.0, 774.0, r)) * 0.39;
+  return (major + minor) * smoothstep(uBarLen * 0.92, uBarLen * 1.4, r);
+}
+
 void main() {
   float r = length(vRel.xz);
   float R = 900.0;
@@ -210,7 +227,16 @@ void main() {
   dA = atan(sin(dA), cos(dA));
   float spur = exp(-pow(dA * r / 30.0, 2.0)) * exp(-pow((dl - 0.05) / 0.085, 2.0)) * 0.3 * mix(0.5, 1.1, nMid);
 
-  float arms = major + minor + spur;
+  // Depth. The arms are a slab of gas, not paint on a sheet: the same view
+  // ray also passes through them above and below the mid-plane, further along
+  // or further back. Half the light stays on the sheet and a quarter each is
+  // taken from where the ray crosses 11 units up and 11 down, so an arm seen
+  // at an angle has a near wall and a far wall, and face-on nothing changes.
+  vec3 ray = normalize(vRel + uCenter - uCamera);
+  vec2 lean = ray.xz / max(abs(ray.y), 0.2) * 11.0;
+  lean = vec2(c * lean.x + s * lean.y, -s * lean.x + c * lean.y);
+  float deep = (armsLite(rest + lean) + armsLite(rest - lean)) * knots;
+  float arms = (major + minor) * 0.5 + deep * 0.25 + spur;
 
   // Bar and bulge. The bulge is cuspy (it climbs all the way in) and small.
   // It was a gaussian 0.3 R wide painted flat gold, which is where the beige
@@ -248,7 +274,7 @@ void main() {
   e += armCol * arms * (0.1 + disc * 0.78) * edge;
   e += armCol * ridge * knots * armIn * pow(nMid, 2.2) * 0.3 * edge;
   e += pink * hii * 0.95;
-  e += mix(warm, vec3(1.0, 0.94, 0.82), bulge) * (bar * 0.62 + bulge * 0.95) * mix(0.8, 1.1, nMid) * ball;
+  e += mix(warm, vec3(1.0, 0.94, 0.82), bulge) * (bar * 0.3 + bulge * 0.6) * mix(0.8, 1.1, nMid) * ball;
 
   // Nothing right in front of the lens: a flat sheet a few units from the
   // camera can only read as fog.
@@ -326,6 +352,8 @@ uniform float uRot;
 uniform float uPitch;
 uniform float uBarLen;
 uniform float uPattern;
+uniform vec3 uCenter;
+uniform vec3 uCamera;
 
 const float PI = 3.14159265;
 
@@ -389,6 +417,13 @@ void main() {
   float outer = 1.0 - smoothstep(R * 0.46, R * 0.86, r);
 
   float a = ((lane * 0.74 + feather) * armIn + floc * 0.2 * smoothstep(60.0, 170.0, r)) * outer;
+  // Seen at a low angle the view ray runs a long way through the dust layer:
+  // the lanes deepen and the thin dust between them adds up to a dark band,
+  // the one that cuts an edge-on galaxy in two.
+  float mu = abs(normalize(uCamera - (vRel + uCenter)).y);
+  float graze = 1.0 - smoothstep(0.08, 0.6, mu);
+  a = a * (1.0 + graze * 0.9)
+    + graze * graze * 0.34 * mix(0.5, 1.2, brk) * smoothstep(40.0, 150.0, r) * (1.0 - smoothstep(R * 0.4, R * 0.8, r));
   a *= uOpacity;
   if (a < 0.012) discard;
   // Linear values: these are a dark red-brown on screen. The old pair went
@@ -400,10 +435,11 @@ void main() {
 
 function GalaxyDust({ fadeRef }: { fadeRef: { current: number } }) {
   const mat = useRef<ShaderMaterial>(null);
-  useFrame(() => {
+  useFrame(({ camera }) => {
     if (!mat.current) return;
     mat.current.uniforms.uTime.value = galaxyTimeRef.current;
     mat.current.uniforms.uOpacity.value = fadeRef.current;
+    mat.current.uniforms.uCamera.value.copy(camera.position);
   });
   return (
     <mesh
@@ -424,6 +460,7 @@ function GalaxyDust({ fadeRef }: { fadeRef: { current: number } }) {
           uPitch: { value: GALAXY_PITCH },
           uBarLen: { value: GALAXY_BAR_LEN },
           uPattern: { value: GALAXY_PATTERN_PERIOD },
+          uCamera: { value: new Vector3() },
         }}
         transparent
         depthWrite={false}
@@ -436,112 +473,123 @@ function GalaxyDust({ fadeRef }: { fadeRef: { current: number } }) {
   );
 }
 
-const BAR_VERT = /* glsl */ `
-varying vec3 vLocal;
+/**
+ * The bulge and the bar as real volumes.
+ *
+ * Each is a gaussian ellipsoid of light, and the light a view ray gathers
+ * crossing one has a closed form, so every pixel gets the exact answer from
+ * any angle with no marching. That is what lets the bulge stand up out of
+ * the disc when the galaxy is tilted. (The two ellipsoid meshes that used to
+ * be here shaded every pixel at their own surface, where the falloff is
+ * e^-4.4: they drew next to nothing.)
+ *
+ * It is drawn twice, split where the ray meets the mid-plane: the part
+ * behind the plane before the dust, the part in front of it after. So a dust
+ * lane on the near side crosses in front of the bulge, and the bulge rises
+ * in front of the lanes on the far side.
+ */
+const BULGE_VERT = /* glsl */ `
 varying vec3 vWorld;
-uniform float uTime;
-uniform float uPattern;
-uniform vec3 uCenter;
 void main() {
-  vLocal = position;
-  vec3 world = (modelMatrix * vec4(position, 1.0)).xyz;
-  vec3 p = world - uCenter;
-  float ang = -uTime * 6.2831853 / uPattern;
-  float c = cos(ang);
-  float s = sin(ang);
-  vec3 q = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z) + uCenter;
-  vWorld = q;
-  gl_Position = projectionMatrix * viewMatrix * vec4(q, 1.0);
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vWorld = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
 }
 `;
 
-const BAR_FRAG = /* glsl */ `
-varying vec3 vLocal;
+const BULGE_FRAG = /* glsl */ `
 varying vec3 vWorld;
-uniform float uOpacity;
 uniform vec3 uCenter;
 uniform vec3 uCamera;
+uniform float uTime;
+uniform float uPattern;
+uniform float uBar;
+uniform float uOpacity;
+uniform float uFront;
+
+float erfA(float x) {
+  float x2 = x * x;
+  return sign(x) * sqrt(1.0 - exp(-x2 * (1.2732395 + 0.147 * x2) / (1.0 + 0.147 * x2)));
+}
+
+// Light gathered from t0 to t1 along o + t d through exp(-|p / radii|^2).
+float column(vec3 o, vec3 d, vec3 radii, float t0, float t1) {
+  vec3 mo = o / radii;
+  vec3 md = d / radii;
+  float A = dot(md, md);
+  float B = dot(mo, md);
+  float C = dot(mo, mo);
+  float sa = sqrt(A);
+  return exp(min(B * B / A - C, 0.0)) * 0.8862269 / sa
+       * (erfA(sa * t1 + B / sa) - erfA(sa * t0 + B / sa));
+}
+
 void main() {
-  float dist = length(vWorld - uCenter);
-  if (dist < 4.0) discard;
-  float d = length(vLocal);
-  float a = exp(-d * d * 4.4) * uOpacity * smoothstep(4.0, 6.4, dist);
-  if (a < 0.02) discard;
-  vec3 col = vec3(1.0, 0.76, 0.4);
-  gl_FragColor = vec4(col * a, a);
+  vec3 o = uCamera - uCenter;
+  vec3 d = normalize(vWorld - uCamera);
+  // Into the bar's own frame, which turns with the pattern.
+  float phi = uBar - uTime * 6.2831853 / uPattern;
+  float cp = cos(phi), sp = sin(phi);
+  vec3 ob = vec3(o.x * cp + o.z * sp, o.y, -o.x * sp + o.z * cp);
+  vec3 db = vec3(d.x * cp + d.z * sp, d.y, -d.x * sp + d.z * cp);
+
+  float tp = abs(db.y) > 1e-4 ? -ob.y / db.y : -1.0;
+  float t0 = 0.0;
+  float t1 = 4000.0;
+  if (tp > 0.0) {
+    if (uFront > 0.5) t1 = tp; else t0 = tp;
+  } else if (uFront < 0.5) {
+    discard;
+  }
+  float bulge = column(ob, db, vec3(96.0, 62.0, 80.0), t0, t1);
+  float bar = column(ob, db, vec3(178.0, 27.0, 44.0), t0, t1);
+  float light = (bulge + bar * 0.75) * 0.0052;
+  // From inside the bulge this would be a wash over the whole sky, so it is
+  // gone by the time the camera is beside Sagittarius A*.
+  light *= smoothstep(190.0, 520.0, length(o)) * uOpacity;
+  if (light < 0.0003) discard;
+  vec3 col = mix(vec3(1.0, 0.84, 0.62), vec3(1.0, 0.94, 0.82), clamp(light * 1.6, 0.0, 1.0));
+  gl_FragColor = vec4(col * light, 1.0);
 }
 `;
 
-function BarCluster({
-  fadeRef,
-  geometry,
-}: {
-  fadeRef: { current: number };
-  geometry: BufferGeometry;
-}) {
-  const bar = useRef<ShaderMaterial>(null);
-  const bulge = useRef<ShaderMaterial>(null);
-  useFrame(() => {
-    const o = fadeRef.current;
-    const t = galaxyTimeRef.current;
-    if (bar.current) {
-      bar.current.uniforms.uTime.value = t;
-      bar.current.uniforms.uOpacity.value = o * 0.38;
-    }
-    if (bulge.current) {
-      bulge.current.uniforms.uTime.value = t;
-      bulge.current.uniforms.uOpacity.value = o * 0.38;
-    }
+function BulgeVolume({ fadeRef, front }: { fadeRef: { current: number }; front: boolean }) {
+  const mat = useRef<ShaderMaterial>(null);
+  useFrame(({ camera }) => {
+    const m = mat.current;
+    if (!m) return;
+    m.uniforms.uTime.value = galaxyTimeRef.current;
+    m.uniforms.uOpacity.value = fadeRef.current;
+    m.uniforms.uCamera.value.copy(camera.position);
   });
   return (
-    <group>
-      <GalaxyCloud geometry={geometry} size={0.55} opacity={0.9} fadeRef={fadeRef} />
-      <group
-        position={[GALAXY_CENTER.x, 0, GALAXY_CENTER.z]}
-        rotation={[0, -GALAXY_BAR_ANGLE, 0]}
-      >
-        <mesh scale={[GALAXY_BAR_LEN * 0.95, 28, 66]} renderOrder={-2}>
-          <sphereGeometry args={[1, 32, 20]} />
-          <shaderMaterial
-            ref={bar}
-            vertexShader={BAR_VERT}
-            fragmentShader={BAR_FRAG}
-            uniforms={{
-              uTime: { value: 0 },
-              uCenter: { value: GALAXY_CENTER_VEC },
-              uCamera: { value: CAM_POS },
-              uOpacity: { value: 0 },
-              uPattern: { value: GALAXY_PATTERN_PERIOD },
-            }}
-            transparent
-            depthWrite={false}
-            depthTest
-            blending={AdditiveBlending}
-            toneMapped={false}
-          />
-        </mesh>
-        <mesh scale={[92, 26, 92]} renderOrder={-2}>
-          <sphereGeometry args={[1, 32, 20]} />
-          <shaderMaterial
-            ref={bulge}
-            vertexShader={BAR_VERT}
-            fragmentShader={BAR_FRAG}
-            uniforms={{
-              uTime: { value: 0 },
-              uCenter: { value: GALAXY_CENTER_VEC },
-              uCamera: { value: CAM_POS },
-              uOpacity: { value: 0 },
-              uPattern: { value: GALAXY_PATTERN_PERIOD },
-            }}
-            transparent
-            depthWrite={false}
-            depthTest
-            blending={AdditiveBlending}
-            toneMapped={false}
-          />
-        </mesh>
-      </group>
-    </group>
+    <mesh
+      position={[GALAXY_CENTER.x, 0, GALAXY_CENTER.z]}
+      scale={[420, 190, 420]}
+      renderOrder={front ? 13 : -2}
+    >
+      <sphereGeometry args={[1, 24, 16]} />
+      <shaderMaterial
+        ref={mat}
+        vertexShader={BULGE_VERT}
+        fragmentShader={BULGE_FRAG}
+        uniforms={{
+          uTime: { value: 0 },
+          uOpacity: { value: 0 },
+          uFront: { value: front ? 1 : 0 },
+          uBar: { value: GALAXY_BAR_ANGLE },
+          uPattern: { value: GALAXY_PATTERN_PERIOD },
+          uCenter: { value: GALAXY_CENTER_VEC },
+          uCamera: { value: new Vector3() },
+        }}
+        transparent
+        depthWrite={false}
+        depthTest={false}
+        side={BackSide}
+        blending={AdditiveBlending}
+        toneMapped={false}
+      />
+    </mesh>
   );
 }
 
@@ -624,7 +672,8 @@ export function MilkyWay() {
       {clouds ? (
         <>
           <GalaxyVolume fadeRef={fade} />
-          <BarCluster fadeRef={fade} geometry={clouds.bar} />
+          <BulgeVolume fadeRef={fade} front={false} />
+          <GalaxyCloud geometry={clouds.bar} size={0.55} opacity={0.9} fadeRef={fade} />
           <GalaxyCloud
             geometry={clouds.stars}
             size={0.74}
@@ -651,6 +700,15 @@ export function MilkyWay() {
             fadeRef={fade}
           />
           <GalaxyDust fadeRef={fade} />
+          {/* After the dust: whatever stands in front of the mid-plane. */}
+          <BulgeVolume fadeRef={fade} front />
+          <GalaxyCloud
+            geometry={clouds.halo}
+            size={0.8}
+            opacity={1}
+            fadeRef={fade}
+            renderOrder={13}
+          />
           <BlackHole />
           <mesh position={[GALAXY_CENTER.x, 0, GALAXY_CENTER.z]} {...pick}>
             <sphereGeometry args={[36, 16, 12]} />

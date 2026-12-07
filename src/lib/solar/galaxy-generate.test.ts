@@ -9,6 +9,7 @@ import {
   GALAXY_SUN_R,
   armAngle,
   makeCloud,
+  makeHalo,
   spiralPhase,
 } from "./galaxy-generate.ts";
 
@@ -75,4 +76,19 @@ test("star cloud is finite, stays in the disc and keeps the nucleus clear", () =
     }
   }
   assert.ok(outside < sizes.length * 0.05);
+});
+
+test("halo is a ball round the galaxy, not part of the disc, and clear of the centre", () => {
+  const { positions, colors } = makeHalo(9_000);
+  let high = 0;
+  for (let i = 0; i < 9_000; i++) {
+    const x = positions[i * 3] + 460;
+    const y = positions[i * 3 + 1];
+    const z = positions[i * 3 + 2] + 90;
+    assert.ok(Number.isFinite(x + y + z + colors[i * 3]));
+    assert.ok(Math.hypot(x, y, z) > 70, `halo point ${i} is at the centre`);
+    if (Math.abs(y) > 60) high++;
+  }
+  // The disc is a few units thick; most of the halo must stand well out of it.
+  assert.ok(high > 9_000 * 0.4, `only ${high} halo points are out of the plane`);
 });

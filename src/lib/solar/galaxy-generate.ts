@@ -251,6 +251,8 @@ export function makeCloud(count: number, kind: CloudKind, seed: number): CloudBu
     let spread: number;
     let size = 0.4;
     let bright = 0.4;
+    // Extra height for the populations that are not a thin sheet.
+    let tall = 0;
 
     if (kind === "dust") {
       const a = placeArm(i, seed, u, v);
@@ -309,6 +311,7 @@ export function makeCloud(count: number, kind: CloudKind, seed: number): CloudBu
       // like scattered sand.
       size = 0.18 + q * q * 0.6 + Math.max(0, 1 - r / (GALAXY_RADIUS * 0.2)) * 0.3;
       bright = (0.2 + w * 0.22) * 0.85;
+      tall = 22;
     } else if (n < 0.24) {
       // The smooth old disc between the arms: exponential, warm near the
       // centre and blue-grey further out.
@@ -319,6 +322,12 @@ export function makeCloud(count: number, kind: CloudKind, seed: number): CloudBu
       color.setRGB(1 - t * 0.38, 0.87 - t * 0.17 + w * 0.06, 0.72 + t * 0.2);
       size = 0.12 + Math.pow(q, 2.4) * 0.55;
       bright = 0.07 + w * 0.11;
+      // Half of the old disc is the thick disc: dimmer, and several times
+      // deeper than the thin disc the arms live in.
+      if (hash2(i, seed + 5) < 0.5) {
+        tall = 34;
+        bright *= 0.8;
+      }
     } else {
       const a = placeArm(i, seed, u, v);
       r = a.r;
@@ -363,7 +372,7 @@ export function makeCloud(count: number, kind: CloudKind, seed: number): CloudBu
     const z = cz + Math.sin(theta) * r + Math.sin(theta + 1.57) * spread;
     // Two hashes summed: a peaked layer with thin wings, not a uniform slab
     // with a flat top and bottom when the disc is seen edge-on.
-    const thick = 7 + bulge * bulge * 44 + (1 - r / GALAXY_RADIUS) * 5;
+    const thick = 7 + bulge * bulge * 44 + (1 - r / GALAXY_RADIUS) * 5 + tall;
     let y = (hash(i, seed + 11) + hash(i, seed + 12) - 1) * thick;
     let dx = x - cx;
     let dz = z - cz;
@@ -470,6 +479,68 @@ export function makeCore(count: number): CloudBuffers {
     colors[i * 3 + 1] = 0.78 * hot;
     colors[i * 3 + 2] = 0.42 * hot;
     sizes[i] = 0.14 + hash(i, 53) * 0.42 + fade * gas * 0.4;
+  }
+  return { positions, colors, sizes };
+}
+
+/**
+ * The halo: a faint, slightly flattened ball of old stars round the whole
+ * galaxy, and the globular clusters that orbit in it. Neither belongs to the
+ * disc, so neither takes its thickness or its rim.
+ */
+export function makeHalo(count: number): CloudBuffers {
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const sizes = new Float32Array(count);
+  const cx = GALAXY_CENTER.x;
+  const cz = GALAXY_CENTER.z;
+  const perCluster = 12;
+  const clusters = Math.min(150, Math.floor(count / (perCluster * 4)));
+  const place = (id: number, salt: number, r: number, flat: number) => {
+    const cosT = hash2(id, salt) * 2 - 1;
+    const sinT = Math.sqrt(1 - cosT * cosT);
+    const ph = hash2(id, salt + 1) * Math.PI * 2;
+    return [Math.cos(ph) * sinT * r, cosT * r * flat, Math.sin(ph) * sinT * r];
+  };
+  for (let i = 0; i < count; i++) {
+    let x: number;
+    let y: number;
+    let z: number;
+    let bright: number;
+    let size: number;
+    let cr = 0.92;
+    let cg = 0.9;
+    let cb = 0.88;
+    if (i < clusters * perCluster) {
+      const g = Math.floor(i / perCluster);
+      const k = i % perCluster;
+      // Crowded toward the centre, thinning out to about 0.8 of the disc radius.
+      // None closer than 110: one hanging beside the camera would intrude on
+      // the view from Sagittarius A*.
+      const r = 110 / Math.pow(1 - hash2(g, 601) * 0.97, 0.55);
+      [x, y, z] = place(g, 602, r, 0.72);
+      const spread = k === 0 ? 0 : 2.6;
+      x += (hash2(i, 611) + hash2(i, 612) - 1) * spread;
+      y += (hash2(i, 613) + hash2(i, 614) - 1) * spread;
+      z += (hash2(i, 615) + hash2(i, 616) - 1) * spread;
+      cr = 1;
+      cg = 0.88;
+      cb = 0.7;
+      bright = k === 0 ? 0.95 : 0.5;
+      size = k === 0 ? 1.25 : 0.5 + hash2(i, 617) * 0.4;
+    } else {
+      const r = 120 / Math.pow(1 - hash2(i, 621) * 0.985, 0.5);
+      [x, y, z] = place(i, 622, r, 0.66);
+      bright = (0.1 + hash2(i, 624) ** 3 * 0.3) * Math.max(0, 1 - r / (GALAXY_RADIUS * 1.15));
+      size = 0.16 + hash2(i, 625) ** 2 * 0.45;
+    }
+    positions[i * 3] = cx + x;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = cz + z;
+    colors[i * 3] = cr * bright;
+    colors[i * 3 + 1] = cg * bright;
+    colors[i * 3 + 2] = cb * bright;
+    sizes[i] = size;
   }
   return { positions, colors, sizes };
 }
