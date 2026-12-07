@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef } from "react";
 import {
   AdditiveBlending,
   CatmullRomCurve3,
+  Float32BufferAttribute,
   ShaderMaterial,
   Quaternion,
   TubeGeometry,
@@ -10,6 +11,7 @@ import {
   type Group,
   type Mesh,
 } from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { simTimeRef } from "@/lib/solar/store";
 
 const vertex = /* glsl */ `
@@ -170,8 +172,8 @@ const fragment = /* glsl */ `
       dir = vec2(dir.x * cos(wind) - dir.y * sin(wind), dir.x * sin(wind) + dir.y * cos(wind));
       // Combed: many fine lines side by side.
       float streak = noise(vec3(dir * 9.0, fi * 3.7 + d * 6.0));
-      float hair = noise(vec3(dir * 30.0, fi * 9.1 + d * 14.0 - t * 0.04));
-      float lines = pow(streak, 1.5) * (0.3 + 1.5 * hair * hair);
+      float hair = noise(vec3(dir * 52.0, fi * 9.1 + d * 14.0 - t * 0.04));
+      float lines = pow(streak, 1.5) * (0.15 + 2.2 * pow(hair, 3.0));
       // Loops leave a region in a few sheaves, not all the way round.
       float sheaf = smoothstep(0.22, 0.52, noise(vec3(dir * 1.7, fi * 5.3)));
       float reach = exp(-d / (size * 2.4)) * smoothstep(0.0, size * 0.35, d);
@@ -316,6 +318,8 @@ const ARC_VERT = /* glsl */ `
   uniform float uGrow;
   uniform float uTime;
   uniform float uSeed;
+  attribute float aThread;
+  varying float vThread;
   varying vec2 vUv;
   varying vec3 vNormalV;
   varying vec3 vViewV;
@@ -329,7 +333,8 @@ const ARC_VERT = /* glsl */ `
     // Slow writhing, strongest at the top of the loop and nil at the feet,
     // so the rope of gas never holds one clean curve.
     float top = sin(3.14159265 * uv.x);
-    float sway = sin(uv.x * 11.0 + uTime * 0.5 + uSeed) + 0.6 * sin(uv.x * 23.0 - uTime * 0.8 + uSeed * 2.0);
+    vThread = aThread;
+    float sway = sin(uv.x * 11.0 + uTime * 0.5 + uSeed + aThread) + 0.6 * sin(uv.x * 23.0 - uTime * 0.8 + uSeed * 2.0 + aThread * 1.7);
     p += normal * sway * 0.007 * top * uGrow;
     p *= 1.0 + 0.01 * sin(uv.x * 7.0 - uTime * 0.35 + uSeed) * top * uGrow;
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
@@ -351,6 +356,7 @@ const ARC_FRAG = /* glsl */ `
   varying vec3 vNormalV;
   varying vec3 vViewV;
   varying float vToward;
+  varying float vThread;
 
   float hash(float n) { return fract(sin(n) * 43758.5453123); }
   float noise(float x) {
@@ -367,13 +373,19 @@ const ARC_FRAG = /* glsl */ `
     float core = pow(facing, uSoft);
     // Knots of plasma draining down both legs from the top of the loop.
     float s = abs(vUv.x - 0.5) * 2.0;
-    float flow = noise(s * 9.0 + uTime * 0.55 + uSeed) * 0.6 + noise(s * 23.0 + uTime * 1.1 + uSeed * 3.0) * 0.4;
+    // Three scales of detail down each thread: slow surges, knots, and a
+    // fine bead that makes a thread sparkle rather than glow evenly.
+    float k = uSeed + vThread;
+    float flow = noise(s * 7.0 + uTime * 0.5 + k) * 0.45
+      + noise(s * 26.0 + uTime * 1.0 + k * 3.0) * 0.35
+      + noise(s * 80.0 + uTime * 1.6 + k * 7.0) * 0.2;
+    flow = smoothstep(0.2, 0.85, flow);
     float feet = 0.55 + 0.45 * s;
     // Loops stand out against black at the edge of the disc. One aimed at
     // the camera is seen against the bright surface, where glowing gas adds
     // nothing but a pale smear, so let those go.
     float limb = 1.0 - smoothstep(0.3, 0.8, vToward);
-    float glow = core * (0.35 + 0.95 * flow) * feet * uAlpha * limb;
+    float glow = core * (0.12 + 1.35 * flow) * feet * uAlpha * limb;
     vec3 col = mix(vec3(1.0, 0.34, 0.012), vec3(1.0, 0.55, 0.12), flow * core);
     gl_FragColor = vec4(col * glow * uGain, 1.0);
   }
@@ -409,7 +421,7 @@ const ARCS: Arc[] = (() => {
     spread: 0.12 + rnd() * 0.2,
     height: 0.09 + rnd() ** 1.4 * 0.3,
     lean: (rnd() - 0.5) * 0.7,
-    thick: 0.007 + rnd() * 0.007,
+    thick: 0.006 + rnd() * 0.005,
     period: 20 + rnd() * 26,
     offset: rnd() * 60,
     erupts: i % 4 === 0 ? 1 : 0,
@@ -433,10 +445,24 @@ function arcCurve(arc: Arc) {
 }
 
 /** A prominence is not one rope but a sheaf of them, nested and offset. */
-const STRANDS = [
-  { height: 1, lean: 0, thick: 1, spread: 1 },
-  { height: 0.82, lean: 0.35, thick: 0.75, spread: 0.9 },
-];
+/**
+ * How many threads make one prominence, and how each differs from the arc it
+ * belongs to. Real ones are bundles of hair-fine filaments following
+ * neighbouring field lines, not one rope.
+ */
+const THREADS = 7;
+
+function threadsFor(arc: Arc) {
+  const rnd = mulberry(Math.floor(arc.seed * 1000) + 5);
+  return Array.from({ length: THREADS }, (_, j) => ({
+    // Nested: the outer threads arch highest, the inner ones sit low.
+    height: 1.05 - (j / (THREADS - 1)) * 0.6 + (rnd() - 0.5) * 0.12,
+    lean: (rnd() - 0.5) * 0.9,
+    spread: 0.82 + rnd() * 0.36,
+    thick: 0.28 + rnd() * 0.3,
+    phase: rnd() * 40,
+  }));
+}
 
 function arcMaterial(seed: number, soft: number, gain: number) {
   return new ShaderMaterial({
@@ -462,30 +488,41 @@ function Prominence({ arc, index }: { arc: Arc; index: number }) {
   // Built by hand and owned here, so the per-frame writes below land on the
   // very objects the renderer reads.
   const built = useMemo(() => {
-    const strands = STRANDS.map((k) => {
+    // All of an arc's threads go into one mesh (and one more for the soft
+    // glow), so adding threads adds triangles but not draw calls.
+    const cores: TubeGeometry[] = [];
+    const halos: TubeGeometry[] = [];
+    for (const k of threadsFor(arc)) {
       const curve = arcCurve({
         ...arc,
         height: arc.height * k.height,
         lean: arc.lean + k.lean,
         spread: arc.spread * k.spread,
       });
-      return {
-        core: new TubeGeometry(curve, 48, arc.thick * k.thick, 6, false),
-        halo: new TubeGeometry(curve, 36, arc.thick * k.thick * 3.6, 6, false),
+      const tag = (g: TubeGeometry) => {
+        // Each thread carries its own offset so its knots of gas do not
+        // line up with its neighbours'.
+        const n = g.getAttribute("position").count;
+        g.setAttribute("aThread", new Float32BufferAttribute(new Float32Array(n).fill(k.phase), 1));
+        return g;
       };
-    });
+      cores.push(tag(new TubeGeometry(curve, 64, arc.thick * k.thick, 5, false)));
+      halos.push(tag(new TubeGeometry(curve, 40, arc.thick * k.thick * 2.4, 5, false)));
+    }
+    const coreGeo = mergeGeometries(cores)!;
+    const haloGeo = mergeGeometries(halos)!;
+    for (const g of [...cores, ...halos]) g.dispose();
     return {
-      strands,
-      core: arcMaterial(arc.seed, 1.8, 1.9),
-      halo: arcMaterial(arc.seed, 3.0, 0.4),
+      coreGeo,
+      haloGeo,
+      core: arcMaterial(arc.seed, 1.5, 2.6),
+      halo: arcMaterial(arc.seed, 2.6, 0.3),
     };
   }, [arc]);
   useEffect(
     () => () => {
-      for (const st of built.strands) {
-        st.core.dispose();
-        st.halo.dispose();
-      }
+      built.coreGeo.dispose();
+      built.haloGeo.dispose();
       built.core.dispose();
       built.halo.dispose();
     },
@@ -526,12 +563,8 @@ function Prominence({ arc, index }: { arc: Arc; index: number }) {
 
   return (
     <group ref={group}>
-      {built.strands.map((st, i) => (
-        <group key={i}>
-          <mesh geometry={st.halo} material={built.halo} />
-          <mesh geometry={st.core} material={built.core} />
-        </group>
-      ))}
+      <mesh geometry={built.haloGeo} material={built.halo} />
+      <mesh geometry={built.coreGeo} material={built.core} />
     </group>
   );
 }
