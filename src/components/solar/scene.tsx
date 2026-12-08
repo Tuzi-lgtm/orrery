@@ -67,6 +67,9 @@ export function Scene() {
   const sgrASelected = useSolar((s) => s.sgrASelected);
   const paused = useSolar((s) => s.paused);
   const dismissHint = useSolar((s) => s.dismissHint);
+  const reducedMotion =
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   return (
     <Canvas
       camera={{ position: [0, 26, 68], fov: 42, near: 0.08, far: 8000 }}
@@ -92,7 +95,10 @@ export function Scene() {
       <hemisphereLight
         args={["#c5cdd8", "#0a080c", galaxyView ? 0.12 : selectedId ? 0.02 : 0.12]}
       />
-      <StarField visible={!galaxyView} />
+      {/* Field stars stay on behind the galaxy: a few points that do not move
+          are what the disc is seen to turn against. Sagittarius A* keeps the
+          sky it was approved with. */}
+      <StarField visible={!sgrASelected} />
       <Suspense fallback={null}>
         <CameraFar far={8000} />
         <SimulationClock />
@@ -111,7 +117,7 @@ export function Scene() {
           dampingFactor={0.08}
           enablePan={false}
           autoRotate={
-            selectedId === null && !sgrASelected && !paused && !galaxyView
+            selectedId === null && !sgrASelected && !paused && (!galaxyView || !reducedMotion)
           }
           autoRotateSpeed={galaxyView ? 0.12 : 0.18}
         />

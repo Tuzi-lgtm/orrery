@@ -422,7 +422,7 @@ function Satellite({
   const selectMoon = useSolar((s) => s.selectMoon);
   const parentSelected = useSolar((s) => s.selectedId === parent.id);
   const active = useSolar((s) => s.moonName === sat.name && s.selectedId === parent.id);
-  const showLabels = useSolar((s) => s.showLabels);
+  const showLabels = useSolar((s) => s.showLabels && !s.clean);
   const pick = usePick(() => selectMoon(parent.id, sat.name));
   // Counter-clockwise seen from the north, like the planets. Triton is the
   // one large moon that really does go the other way.
@@ -480,7 +480,7 @@ function BodyLabel({
   name: string;
   radius: number;
 }) {
-  const show = useSolar((s) => s.showLabels);
+  const show = useSolar((s) => s.showLabels && !s.clean);
   const selectedId = useSolar((s) => s.selectedId);
   const galaxyView = useSolar((s) => s.galaxyView);
   const select = useSolar((s) => s.select);
@@ -514,7 +514,7 @@ function BodyLabel({
 }
 
 export function OrbitTrails() {
-  const show = useSolar((s) => s.showTrails);
+  const show = useSolar((s) => s.showTrails && !s.clean);
   const scaleMode = useSolar((s) => s.scaleMode);
   if (!show) return null;
   return (

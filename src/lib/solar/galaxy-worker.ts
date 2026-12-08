@@ -3,12 +3,20 @@
  * arm placement, noise and clustering is ~590ms of arithmetic; run inline it
  * hitched the frame that opened the galaxy view.
  */
-import { makeBar, makeCloud, makeCore, type CloudBuffers, type CloudKind } from "./galaxy-generate";
+import {
+  makeBar,
+  makeCloud,
+  makeCore,
+  makeHalo,
+  type CloudBuffers,
+  type CloudKind,
+} from "./galaxy-generate";
 
 export type GalaxyJob =
   | { kind: "cloud"; cloud: CloudKind; count: number; seed: number }
   | { kind: "bar"; count: number }
-  | { kind: "core"; count: number };
+  | { kind: "core"; count: number }
+  | { kind: "halo"; count: number };
 
 export type GalaxyRequest = { id: number } & GalaxyJob;
 
@@ -26,6 +34,8 @@ function run(job: GalaxyJob): CloudBuffers {
       return makeBar(job.count);
     case "core":
       return makeCore(job.count);
+    case "halo":
+      return makeHalo(job.count);
   }
 }
 

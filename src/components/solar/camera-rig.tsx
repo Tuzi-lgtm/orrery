@@ -14,7 +14,6 @@ import { FRAME } from "@/lib/solar/frame-order";
 
 const TAN_HALF_FOV = Math.tan((42 / 2) * (Math.PI / 180));
 const overviewVec = new Vector3();
-const galaxyCamVec = new Vector3();
 const sgrCamVec = new Vector3();
 
 /**
@@ -37,7 +36,22 @@ function overviewFor(mode: ScaleMode, aspect: number) {
   const elev = (wide ? 30 : 52) * (Math.PI / 180);
   return overviewVec.set(0, Math.sin(elev) * dist, Math.cos(elev) * dist);
 }
-const GALAXY_CAM = new Vector3(GALAXY_CENTER.x + 120, 1580, GALAXY_CENTER.z + 1180);
+// A low three-quarter view, about 27 degrees above the disc and close enough
+// that the near rim runs out of the bottom of the frame. It was 53 degrees and
+// further back: a plan view, which shows the arms and hides that the galaxy
+// has any depth.
+const GALAXY_CAM = new Vector3(GALAXY_CENTER.x + 130, 660, GALAXY_CENTER.z + 1300);
+// A tall screen comes round to the Sun's side of the galaxy and looks along
+// it: the Sun and "You are here" in the foreground below the centre, the far
+// side receding above. The disc is wider than the screen on purpose. Fitted
+// across a phone it is a small band in a black frame, and nothing about that
+// says large.
+const SUN_SIDE = Math.hypot(GALAXY_CENTER.x, GALAXY_CENTER.z);
+const GALAXY_CAM_TALL = new Vector3(
+  GALAXY_CENTER.x - (GALAXY_CENTER.x / SUN_SIDE) * 1950,
+  1500,
+  GALAXY_CENTER.z - (GALAXY_CENTER.z / SUN_SIDE) * 1950,
+);
 const ORIGIN = new Vector3(0, 0, 0);
 const destCam = new Vector3();
 const destTarget = new Vector3();
@@ -211,7 +225,7 @@ export function CameraRig() {
             .multiplyScalar(Math.min(2.8, fitDistance(15, SGR_CAM.distanceTo(SGR_LOOK), size.height) / SGR_CAM.distanceTo(SGR_LOOK)))
             .add(SGR_LOOK)
         : aspect < 1
-          ? galaxyCamVec.copy(GALAXY_CAM).sub(galaxyLook).multiplyScalar(1.7).add(galaxyLook)
+          ? GALAXY_CAM_TALL
           : GALAXY_CAM;
       const toLook = sgrASelected ? SGR_LOOK : galaxyLook;
       if (oc) {
