@@ -14,7 +14,6 @@ import { FRAME } from "@/lib/solar/frame-order";
 
 const TAN_HALF_FOV = Math.tan((42 / 2) * (Math.PI / 180));
 const overviewVec = new Vector3();
-const galaxyCamVec = new Vector3();
 const sgrCamVec = new Vector3();
 
 /**
@@ -37,14 +36,32 @@ function overviewFor(mode: ScaleMode, aspect: number) {
   const elev = (wide ? 30 : 52) * (Math.PI / 180);
   return overviewVec.set(0, Math.sin(elev) * dist, Math.cos(elev) * dist);
 }
-const GALAXY_CAM = new Vector3(GALAXY_CENTER.x + 120, 1580, GALAXY_CENTER.z + 1180);
+// A low three-quarter view, about 27 degrees above the disc and close enough
+// that the near rim runs out of the bottom of the frame. It was 53 degrees and
+// further back: a plan view, which shows the arms and hides that the galaxy
+// has any depth.
+const GALAXY_CAM = new Vector3(GALAXY_CENTER.x + 130, 660, GALAXY_CENTER.z + 1300);
+// A tall screen comes round to the Sun's side of the galaxy and looks along
+// it: the Sun and "You are here" in the foreground below the centre, the far
+// side receding above. The disc is wider than the screen on purpose. Fitted
+// across a phone it is a small band in a black frame, and nothing about that
+// says large.
+const SUN_SIDE = Math.hypot(GALAXY_CENTER.x, GALAXY_CENTER.z);
+const GALAXY_CAM_TALL = new Vector3(
+  GALAXY_CENTER.x - (GALAXY_CENTER.x / SUN_SIDE) * 1950,
+  1500,
+  GALAXY_CENTER.z - (GALAXY_CENTER.z / SUN_SIDE) * 1950,
+);
 const ORIGIN = new Vector3(0, 0, 0);
 const destCam = new Vector3();
 const destTarget = new Vector3();
 const galaxyLook = new Vector3(GALAXY_CENTER.x, 0, GALAXY_CENTER.z);
 const offset = new Vector3();
 const UP = new Vector3(0, 1, 0);
-const SGR_CAM = new Vector3(GALAXY_CENTER.x + 26, 9.5, GALAXY_CENTER.z + 20);
+// Low over the plane of the disc, about 8 degrees up, and far enough back
+// to hold the whole disc: the angle the film favours, where the far side of
+// the disc is seen arching over the shadow.
+const SGR_CAM = new Vector3(GALAXY_CENTER.x + 46, 8.2, GALAXY_CENTER.z + 36);
 const SGR_LOOK = new Vector3(GALAXY_CENTER.x, 0, GALAXY_CENTER.z);
 
 type OrbitLike = Object3D & {
@@ -148,8 +165,6 @@ export function CameraRig() {
       const p = bodyWorldPos.get(selectedId);
       if (p) lastPos.current.set(p.x, p.y, p.z);
     }
-    camera.far = galaxyView ? 8000 : scaleMode === "true" ? 900 : 400;
-    camera.updateProjectionMatrix();
   }, [selectedId, focusGen, galaxyView, sgrASelected, scaleMode]);
 
   const shift = useRef({ x: 0, y: 0 });
@@ -183,6 +198,18 @@ export function CameraRig() {
     }
     const overview = overviewFor(scaleMode, aspect);
     const maxOut = Math.max(scaleMode === "true" ? 520 : 150, overview.length() * 1.5);
+    if (!galaxyView) {
+      // The far plane has to clear the far side of Neptune's orbit from as
+      // far out as the camera is allowed to go. It was a fixed 900 (400 in
+      // orrery scale), which was fine for the old fixed wide shot; once the
+      // wide shot was fitted to the window a phone could pull back past it,
+      // and the far arc of the outer orbits was sliced off behind the Sun.
+      const far = maxOut + bodyOrbit(getBody("neptune"), scaleMode) * 1.3;
+      if (camera.far !== far) {
+        camera.far = far;
+        camera.updateProjectionMatrix();
+      }
+    }
 
     if (galaxyView) {
       camera.far = 8000;
@@ -192,12 +219,13 @@ export function CameraRig() {
         ? sgrCamVec
             .copy(SGR_CAM)
             .sub(SGR_LOOK)
-            // 6: the shadow and photon ring. Fitting the whole disc pushed the
-            // camera back far enough to show the edge of the lensing card.
-            .multiplyScalar(Math.min(1.35, fitDistance(6, SGR_CAM.distanceTo(SGR_LOOK), size.height) / SGR_CAM.distanceTo(SGR_LOOK)))
+            // 15: the shadow, the arc over it and the bright inner disc. On a
+            // tall phone that means standing well back; the hole's card is
+            // now big enough that its edge never comes into frame.
+            .multiplyScalar(Math.min(2.8, fitDistance(15, SGR_CAM.distanceTo(SGR_LOOK), size.height) / SGR_CAM.distanceTo(SGR_LOOK)))
             .add(SGR_LOOK)
         : aspect < 1
-          ? galaxyCamVec.copy(GALAXY_CAM).sub(galaxyLook).multiplyScalar(1.7).add(galaxyLook)
+          ? GALAXY_CAM_TALL
           : GALAXY_CAM;
       const toLook = sgrASelected ? SGR_LOOK : galaxyLook;
       if (oc) {
