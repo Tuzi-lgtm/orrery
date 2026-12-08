@@ -606,7 +606,7 @@ export function MilkyWay() {
   const hereStick = useRef<Group>(null);
   const { camera } = useThree();
   const visible = useSolar((s) => s.galaxyView);
-  const showLabels = useSolar((s) => s.showLabels);
+  const showLabels = useSolar((s) => s.showLabels && !s.clean);
   const sgrASelected = useSolar((s) => s.sgrASelected);
   const selectSgrA = useSolar((s) => s.selectSgrA);
   const fade = useRef(0);

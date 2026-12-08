@@ -5,6 +5,8 @@ import {
   Info,
   List,
   Locate,
+  Maximize,
+  Minimize,
   Orbit,
   Pause,
   Play,
@@ -91,6 +93,27 @@ export function Hud({ ready }: { ready: boolean }) {
   const moonName = useSolar((s) => s.moonName);
   const aboutOpen = useSolar((s) => s.aboutOpen);
   const setAboutOpen = useSolar((s) => s.setAboutOpen);
+  const clean = useSolar((s) => s.clean);
+  const setClean = useSolar((s) => s.setClean);
+
+  // The clean view also asks the browser for its own full screen. An iPhone
+  // has none to give, so that part is best effort: the view is clean either
+  // way. Leaving the browser's full screen (Esc, a swipe) leaves the view.
+  const enterClean = () => {
+    setClean(true);
+    void document.documentElement.requestFullscreen?.().catch(() => {});
+  };
+  const leaveClean = () => {
+    setClean(false);
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  };
+  useEffect(() => {
+    const onChange = () => {
+      if (!document.fullscreenElement) setClean(false);
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, [setClean]);
 
   useEffect(() => {
     void setSoundEnabled(!muted);
@@ -116,7 +139,8 @@ export function Hud({ ready }: { ready: boolean }) {
         e.preventDefault();
         togglePause();
       } else if (e.code === "Escape") {
-        if (useSolar.getState().aboutOpen) setAboutOpen(false);
+        if (useSolar.getState().clean) leaveClean();
+        else if (useSolar.getState().aboutOpen) setAboutOpen(false);
         else if (sgrASelected) selectSgrA(false);
         else if (galaxyView) setGalaxyView(false);
         else select(null);
@@ -124,6 +148,9 @@ export function Hud({ ready }: { ready: boolean }) {
         setSpeed(Math.max(MIN_SPEED, speed / 2));
       } else if (e.key === "]") {
         setSpeed(Math.min(MAX_SPEED, speed * 2));
+      } else if (e.key === "f" || e.key === "F") {
+        if (useSolar.getState().clean) leaveClean();
+        else enterClean();
       } else if (e.key === "m" || e.key === "M") {
         toggleMuted();
       } else if (e.key === "l" || e.key === "L") {
@@ -139,6 +166,8 @@ export function Hud({ ready }: { ready: boolean }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+    // enterClean and leaveClean only touch the store and the document.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [galaxyView, select, selectSgrA, setAboutOpen, setGalaxyView, setShowWorldList, setSpeed, sgrASelected, showWorldList, speed, toggleMuted, togglePause]);
 
   const selected = selectedId ? BODIES.find((b) => b.id === selectedId) : null;
@@ -187,7 +216,15 @@ export function Hud({ ready }: { ready: boolean }) {
       ro.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [selectedId, moonName, aboutOpen, sgrASelected, showWorldList, galaxyView]);
+  }, [selectedId, moonName, aboutOpen, sgrASelected, showWorldList, galaxyView, clean]);
+
+  if (clean) {
+    return (
+      <div ref={root} className="pointer-events-none absolute inset-0 z-10 text-fg">
+        <CleanExit onExit={leaveClean} />
+      </div>
+    );
+  }
 
   return (
     <div ref={root} className="pointer-events-none absolute inset-0 z-10 text-fg">
@@ -253,16 +290,28 @@ export function Hud({ ready }: { ready: boolean }) {
                   : "Sizes, distances and speeds compressed · drag to orbit"}
           </p>
         </div>
-        <Button
-          type="button"
-          variant={aboutOpen ? "subtle" : "ghost"}
-          size="icon"
-          aria-pressed={aboutOpen}
-          aria-label="About this model"
-          onClick={() => setAboutOpen(!aboutOpen)}
-        >
-          <Info />
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Full screen, scene only"
+            title="Full screen (F)"
+            onClick={enterClean}
+          >
+            <Maximize />
+          </Button>
+          <Button
+            type="button"
+            variant={aboutOpen ? "subtle" : "ghost"}
+            size="icon"
+            aria-pressed={aboutOpen}
+            aria-label="About this model"
+            onClick={() => setAboutOpen(!aboutOpen)}
+          >
+            <Info />
+          </Button>
+        </div>
       </header>
 
       {/* The list names planets; in the galaxy view there are none to pick. */}
@@ -410,6 +459,43 @@ export function Hud({ ready }: { ready: boolean }) {
         </div>
       </footer>
     </div>
+  );
+}
+
+/**
+ * The one control left in the clean view. It shows on entry and whenever the
+ * pointer moves or the screen is touched, then fades, so a still frame holds
+ * nothing but the scene. A phone has no Esc key, so it cannot go away for good.
+ */
+function CleanExit({ onExit }: { onExit: () => void }) {
+  const [shown, setShown] = useState(true);
+  useEffect(() => {
+    let timer = window.setTimeout(() => setShown(false), 2500);
+    const wake = () => {
+      setShown(true);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setShown(false), 2500);
+    };
+    window.addEventListener("pointermove", wake);
+    window.addEventListener("pointerdown", wake);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pointermove", wake);
+      window.removeEventListener("pointerdown", wake);
+    };
+  }, []);
+  return (
+    <button
+      type="button"
+      onClick={onExit}
+      aria-label="Leave full screen"
+      className={cn(
+        "absolute top-[max(0.75rem,env(safe-area-inset-top))] right-3 grid size-11 place-items-center rounded-full bg-surface/70 text-fg transition-opacity duration-500 focus-visible:opacity-100 sm:top-5 sm:right-5",
+        shown ? "pointer-events-auto opacity-100" : "opacity-0",
+      )}
+    >
+      <Minimize className="size-4" />
+    </button>
   );
 }
 
