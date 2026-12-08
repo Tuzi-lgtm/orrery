@@ -1,8 +1,12 @@
 import {
+  ChevronDown,
   Eye,
   EyeOff,
+  Info,
   List,
   Locate,
+  Maximize,
+  Minimize,
   Orbit,
   Pause,
   Play,
@@ -10,7 +14,14 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useEffect, useRef, type MouseEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import {
@@ -18,6 +29,7 @@ import {
   EARTH,
   KIND_LABEL,
   MOONS_AS_OF,
+  getBody,
   type BodyId,
 } from "@/lib/solar/bodies";
 import {
@@ -26,7 +38,12 @@ import {
   setSoundFocus,
   setSoundSpeed,
 } from "@/lib/solar/audio";
-import { galaxyTimeRef, orbitTimeRef, useSolar } from "@/lib/solar/store";
+import {
+  clearAreaRef,
+  galaxyTimeRef,
+  orbitTimeRef,
+  useSolar,
+} from "@/lib/solar/store";
 import { cn } from "@/lib/utils";
 
 /**
@@ -36,6 +53,15 @@ import { cn } from "@/lib/utils";
  * focus (Tab) is untouched.
  */
 const keepFocus = (e: MouseEvent) => e.preventDefault();
+
+/**
+ * Three placements, and in none of them may the panel sit on the subject:
+ * a sheet across the bottom on a narrow screen, a card down the right edge on
+ * a phone held sideways (there is no height to spare for a sheet), and a card
+ * docked top right on a desktop.
+ */
+const PANEL =
+  "pointer-events-auto absolute inset-x-3 bottom-[7.5rem] mx-auto max-h-[52vh] max-w-xl overflow-y-auto rounded-2xl bg-surface/95 p-4 shadow-[var(--shadow-border)] backdrop-blur-sm sm:bottom-28 short:inset-x-auto! short:top-3! short:right-3! short:bottom-auto! short:mx-0! short:max-h-[calc(100dvh-6.75rem)]! short:w-72! lg:inset-x-auto lg:top-24 lg:right-6 lg:bottom-auto lg:mx-0 lg:max-h-[calc(100dvh-12rem)] lg:w-80 lg:max-w-none lg:rounded-3xl lg:p-5";
 
 /** Shared by the slider and the [ ] keys so the two cannot drift apart. */
 const MIN_SPEED = 0.25;
@@ -64,6 +90,30 @@ export function Hud({ ready }: { ready: boolean }) {
   const toggleMuted = useSolar((s) => s.toggleMuted);
   const setGalaxyView = useSolar((s) => s.setGalaxyView);
   const selectSgrA = useSolar((s) => s.selectSgrA);
+  const moonName = useSolar((s) => s.moonName);
+  const aboutOpen = useSolar((s) => s.aboutOpen);
+  const setAboutOpen = useSolar((s) => s.setAboutOpen);
+  const clean = useSolar((s) => s.clean);
+  const setClean = useSolar((s) => s.setClean);
+
+  // The clean view also asks the browser for its own full screen. An iPhone
+  // has none to give, so that part is best effort: the view is clean either
+  // way. Leaving the browser's full screen (Esc, a swipe) leaves the view.
+  const enterClean = () => {
+    setClean(true);
+    void document.documentElement.requestFullscreen?.().catch(() => {});
+  };
+  const leaveClean = () => {
+    setClean(false);
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  };
+  useEffect(() => {
+    const onChange = () => {
+      if (!document.fullscreenElement) setClean(false);
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, [setClean]);
 
   useEffect(() => {
     void setSoundEnabled(!muted);
@@ -89,13 +139,18 @@ export function Hud({ ready }: { ready: boolean }) {
         e.preventDefault();
         togglePause();
       } else if (e.code === "Escape") {
-        if (sgrASelected) selectSgrA(false);
+        if (useSolar.getState().clean) leaveClean();
+        else if (useSolar.getState().aboutOpen) setAboutOpen(false);
+        else if (sgrASelected) selectSgrA(false);
         else if (galaxyView) setGalaxyView(false);
         else select(null);
       } else if (e.key === "[") {
         setSpeed(Math.max(MIN_SPEED, speed / 2));
       } else if (e.key === "]") {
         setSpeed(Math.min(MAX_SPEED, speed * 2));
+      } else if (e.key === "f" || e.key === "F") {
+        if (useSolar.getState().clean) leaveClean();
+        else enterClean();
       } else if (e.key === "m" || e.key === "M") {
         toggleMuted();
       } else if (e.key === "l" || e.key === "L") {
@@ -111,16 +166,72 @@ export function Hud({ ready }: { ready: boolean }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [galaxyView, select, selectSgrA, setGalaxyView, setShowWorldList, setSpeed, sgrASelected, showWorldList, speed, toggleMuted, togglePause]);
+    // enterClean and leaveClean only touch the store and the document.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [galaxyView, select, selectSgrA, setAboutOpen, setGalaxyView, setShowWorldList, setSpeed, sgrASelected, showWorldList, speed, toggleMuted, togglePause]);
 
   const selected = selectedId ? BODIES.find((b) => b.id === selectedId) : null;
 
+  // Tell the camera which part of the window the open panel leaves clear, so
+  // it can put the subject there instead of behind the panel. Measured from
+  // the real layout rather than guessed from breakpoints: the panel is a
+  // bottom sheet, a side card or a docked card depending on the screen, and
+  // it changes height when "More facts" is opened.
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const measure = () => {
+      const panel = el.querySelector<HTMLElement>("[data-panel]");
+      if (!panel) {
+        clearAreaRef.current = null;
+        return;
+      }
+      const W = window.innerWidth;
+      const H = window.innerHeight;
+      const p = panel.getBoundingClientRect();
+      const head = el.querySelector("[data-hud-title]")?.getBoundingClientRect();
+      const foot = el.querySelector("[data-hud-bar]")?.getBoundingClientRect();
+      const list = el.querySelector("nav")?.getBoundingClientRect();
+      const top = head ? head.bottom : 0;
+      const bottom = foot ? foot.top : H;
+      if (p.width > W * 0.7) {
+        // Sheet across the bottom: the clear band is between title and sheet.
+        clearAreaRef.current = { x: 0, y: top, w: W, h: Math.max(40, p.top - top) };
+      } else {
+        // Card on the right: clear from the world list (if it is a column on
+        // the left) across to the card.
+        const left = list && list.width < W * 0.5 && list.height > 0 ? list.right : 0;
+        const y = H < 520 ? top : 0;
+        clearAreaRef.current = { x: left, y, w: Math.max(40, p.left - left), h: bottom - y };
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    const panel = el.querySelector("[data-panel]");
+    if (panel) ro.observe(panel);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [selectedId, moonName, aboutOpen, sgrASelected, showWorldList, galaxyView, clean]);
+
+  if (clean) {
+    return (
+      <div ref={root} className="pointer-events-none absolute inset-0 z-10 text-fg">
+        <CleanExit onExit={leaveClean} />
+      </div>
+    );
+  }
+
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 text-fg">
+    <div ref={root} className="pointer-events-none absolute inset-0 z-10 text-fg">
       {/* Soft scrim: the title and mode pills sit over the scene, and without
           it they vanish whenever the Sun or an orbit line passes behind. */}
       <header className="pointer-events-auto flex items-start justify-between gap-4 bg-gradient-to-b from-bg/80 via-bg/40 to-transparent p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-8 sm:p-6 sm:pb-10">
-        <div>
+        <div data-hud-title>
           <h1 className="font-display text-3xl leading-none tracking-tight sm:text-4xl">
             Orrery
           </h1>
@@ -176,8 +287,30 @@ export function Hud({ ready }: { ready: boolean }) {
                 ? "Orbit slowed for a closer look · drag to look around"
                 : scaleMode === "true"
                   ? "Sizes to scale · distances shrunk about 380× to fit"
-                  : "Visual scale · drag to orbit"}
+                  : "Sizes, distances and speeds compressed · drag to orbit"}
           </p>
+        </div>
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Full screen, scene only"
+            title="Full screen (F)"
+            onClick={enterClean}
+          >
+            <Maximize />
+          </Button>
+          <Button
+            type="button"
+            variant={aboutOpen ? "subtle" : "ghost"}
+            size="icon"
+            aria-pressed={aboutOpen}
+            aria-label="About this model"
+            onClick={() => setAboutOpen(!aboutOpen)}
+          >
+            <Info />
+          </Button>
         </div>
       </header>
 
@@ -191,7 +324,7 @@ export function Hud({ ready }: { ready: boolean }) {
           // keep the column down the left edge.
           className={cn(
             "pointer-events-auto absolute inset-x-0 bottom-[7.5rem] flex-row gap-1.5 overflow-x-auto px-3 pb-1 [scrollbar-width:none] sm:inset-x-auto sm:top-24 sm:bottom-36 sm:left-0 sm:w-44 sm:flex-col sm:justify-center sm:gap-0.5 sm:overflow-visible sm:px-4 sm:pb-0",
-            selected ? "hidden lg:flex" : "flex",
+            selected || aboutOpen ? "hidden lg:flex" : "flex",
           )}
         >
           {BODIES.map((body) => (
@@ -218,7 +351,15 @@ export function Hud({ ready }: { ready: boolean }) {
         </nav>
       ) : null}
 
-      {sgrASelected ? <SgrAPanel /> : selected ? <InfoPanel bodyId={selected.id} /> : null}
+      {aboutOpen ? (
+        <AboutPanel />
+      ) : sgrASelected ? (
+        <SgrAPanel />
+      ) : selected && moonName ? (
+        <MoonPanel key={moonName} parentId={selected.id} name={moonName} />
+      ) : selected ? (
+        <InfoPanel key={selected.id} bodyId={selected.id} />
+      ) : null}
 
       {ready && hintVisible && !selectedId && !galaxyView ? (
         <p className="pointer-events-none absolute bottom-[11.25rem] left-1/2 -translate-x-1/2 text-center text-xs whitespace-nowrap text-muted [text-shadow:0_0_6px_var(--color-bg)] sm:bottom-36">
@@ -226,13 +367,13 @@ export function Hud({ ready }: { ready: boolean }) {
         </p>
       ) : null}
       {ready && galaxyView && !sgrASelected ? (
-        <p className="pointer-events-none absolute bottom-32 left-1/2 -translate-x-1/2 text-center text-xs whitespace-nowrap text-muted [text-shadow:0_0_6px_var(--color-bg)]">
+        <p className="pointer-events-none absolute bottom-32 left-1/2 -translate-x-1/2 rounded-full bg-surface/80 px-3 py-1.5 text-center text-xs whitespace-nowrap text-fg">
           Choose Sagittarius A* for details
         </p>
       ) : null}
 
       <footer className="pointer-events-auto absolute inset-x-0 bottom-0 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-5">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl bg-surface/90 p-3 shadow-[var(--shadow-border)] sm:flex-nowrap sm:gap-4 sm:rounded-3xl sm:p-3 sm:pl-4">
+        <div data-hud-bar className="mx-auto flex max-w-3xl flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl bg-surface/90 p-3 shadow-[var(--shadow-border)] sm:flex-nowrap sm:gap-4 sm:rounded-3xl sm:p-3 sm:pl-4">
           <div className="flex items-center gap-2">
             <Button
               type="button"
@@ -321,6 +462,43 @@ export function Hud({ ready }: { ready: boolean }) {
   );
 }
 
+/**
+ * The one control left in the clean view. It shows on entry and whenever the
+ * pointer moves or the screen is touched, then fades, so a still frame holds
+ * nothing but the scene. A phone has no Esc key, so it cannot go away for good.
+ */
+function CleanExit({ onExit }: { onExit: () => void }) {
+  const [shown, setShown] = useState(true);
+  useEffect(() => {
+    let timer = window.setTimeout(() => setShown(false), 2500);
+    const wake = () => {
+      setShown(true);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setShown(false), 2500);
+    };
+    window.addEventListener("pointermove", wake);
+    window.addEventListener("pointerdown", wake);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pointermove", wake);
+      window.removeEventListener("pointerdown", wake);
+    };
+  }, []);
+  return (
+    <button
+      type="button"
+      onClick={onExit}
+      aria-label="Leave full screen"
+      className={cn(
+        "absolute top-[max(0.75rem,env(safe-area-inset-top))] right-3 grid size-11 place-items-center rounded-full bg-surface/70 text-fg transition-opacity duration-500 focus-visible:opacity-100 sm:top-5 sm:right-5",
+        shown ? "pointer-events-auto opacity-100" : "opacity-0",
+      )}
+    >
+      <Minimize className="size-4" />
+    </button>
+  );
+}
+
 function YearReadout() {
   const ref = useRef<HTMLSpanElement>(null);
 
@@ -339,7 +517,7 @@ function YearReadout() {
         ? myr >= 1000
           ? `${(myr / 1000).toFixed(2)} Gyr`
           : `${myr.toFixed(2)} Myr`
-        : `${(orbitTimeRef.current / EARTH.period).toFixed(2)} yr`;
+        : `${(orbitTimeRef.current / EARTH.period).toFixed(2)} Earth yr`;
       if (label !== shown) {
         el.textContent = label;
         shown = label;
@@ -372,99 +550,276 @@ function InfoPanel({ bodyId }: { bodyId: BodyId }) {
   if (!body) return null;
 
   return (
-    <aside className="pointer-events-auto absolute inset-x-3 bottom-[7.5rem] mx-auto max-h-[38vh] max-w-xl overflow-y-auto rounded-2xl bg-surface/95 p-4 shadow-[var(--shadow-border)] backdrop-blur-sm sm:bottom-28 lg:inset-x-auto lg:top-24 lg:right-6 lg:bottom-auto lg:mx-0 lg:max-h-[calc(100dvh-12rem)] lg:w-80 lg:max-w-none lg:rounded-3xl lg:p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-[0.65rem] font-medium tracking-[0.16em] text-muted uppercase">
-            {KIND_LABEL[body.kind]}
-          </p>
-          <h2 className="font-display text-3xl leading-tight tracking-tight">
-            {body.name}
-          </h2>
-        </div>
-        <button
-          type="button"
-          onClick={() => select(null)}
-          className="size-9 rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-fg"
-          aria-label="Close panel"
-        >
-          ×
-        </button>
-      </div>
-      <p className="mt-3 text-sm leading-relaxed text-muted">{body.fact}</p>
-      <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
+    <PanelShell
+      kicker={<>{KIND_LABEL[body.kind]}</>}
+      title={<>{body.name}</>}
+      onClose={() => select(null)}
+      closeLabel="Close panel"
+      summary={<>{body.fact}</>}
+    >
+      <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
+        {body.realDistanceAu === 0 ? null : (
+          <Stat
+            label="From the Sun"
+            value={`${body.realDistanceAu} AU`}
+            sub={`${Math.round(body.realDistanceAu * 149.6).toLocaleString("en-US")} million km`}
+          />
+        )}
+        {body.realPeriodDays === 0 ? null : (
+          <Stat
+            label="Year"
+            value={
+              body.realPeriodDays > 400
+                ? `${(body.realPeriodDays / 365.25).toFixed(1)} Earth years`
+                : `${Math.round(body.realPeriodDays)} Earth days`
+            }
+          />
+        )}
+        <Stat label="Day" value={body.day} />
         <Stat
-          label="Distance"
-          value={body.realDistanceAu === 0 ? "—" : `${body.realDistanceAu} AU`}
+          label="Diameter"
+          value={formatKm(body.realDiameterKm)}
+          sub={vsEarth(body.realDiameterKm / EARTH.realDiameterKm, body.id, "wide")}
         />
         <Stat
-          label="Period"
+          label="Mass"
           value={
-            body.realPeriodDays === 0
-              ? "—"
-              : body.realPeriodDays > 400
-                ? `${(body.realPeriodDays / 365.25).toFixed(1)} yr`
-                : `${Math.round(body.realPeriodDays)} d`
+            body.id === "earth"
+              ? "5.97 × 10²⁴ kg"
+              : `${formatTimes(body.massEarths)} Earths`
           }
         />
-        <Stat label="Diameter" value={formatKm(body.realDiameterKm)} />
-        <Stat label="Moons" value={body.moons === 0 ? "None" : String(body.moons)} />
+        <Stat
+          label="Gravity"
+          value={`${body.gravity} m/s²`}
+          sub={vsEarth(body.gravity / EARTH.gravity, body.id, "strong")}
+        />
+        <Stat label="Temperature" value={body.temp} />
+        {body.id === "sun" ? (
+          <Stat label="Planets" value="8" />
+        ) : (
+          <Stat label="Moons" value={body.moons === 0 ? "None" : String(body.moons)} />
+        )}
       </dl>
       {body.moons > 10 ? (
         <p className="mt-2 text-[0.65rem] text-subtle">
           Known moons as of {MOONS_AS_OF}. The count still grows.
         </p>
       ) : null}
-    </aside>
+    </PanelShell>
   );
+}
+
+function MoonPanel({ parentId, name }: { parentId: BodyId; name: string }) {
+  const selectMoon = useSolar((s) => s.selectMoon);
+  const parent = getBody(parentId);
+  const moon = parent.satellites?.find((m) => m.name === name);
+  if (!moon) return null;
+
+  return (
+    <PanelShell
+      kicker={<>Moon of {parent.name}</>}
+      title={<>{moon.name}</>}
+      onClose={() => selectMoon(parentId, null)}
+      closeLabel={`Back to ${parent.name}`}
+      summary={<>{moon.fact}</>}
+    >
+      <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
+        <Stat
+          label="Diameter"
+          value={formatKm(moon.realDiameterKm)}
+          sub={vsEarth(moon.realDiameterKm / EARTH.realDiameterKm, "moon", "wide")}
+        />
+        <Stat
+          label={`One lap of ${parent.name}`}
+          value={`${moon.realPeriodDays} Earth days`}
+        />
+      </dl>
+    </PanelShell>
+  );
+}
+
+/** What is and is not to scale, and where the pictures come from. */
+function AboutPanel() {
+  const setAboutOpen = useSolar((s) => s.setAboutOpen);
+  const today = new Date().toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+
+  return (
+    <PanelShell
+      kicker={<>About this model</>}
+      title={<>What is real here</>}
+      onClose={() => setAboutOpen(false)}
+      closeLabel="Close panel"
+      startOpen
+    >
+      <dl className="mt-3 space-y-3 text-sm leading-relaxed">
+        <AboutRow term="Positions">
+          The planets start where they really are today, {today}. The shape
+          and direction of each orbit are real too.
+        </AboutRow>
+        <AboutRow term="Speeds">
+          Compressed. Mercury really laps the Sun 680 times for each lap of
+          Neptune; here it is about 26, so the outer planets visibly move.
+          The clock counts Earth’s laps, so it is only a true year for Earth.
+        </AboutRow>
+        <AboutRow term="Sizes and distances">
+          Orrery mode shrinks the gaps and swells the planets so both fit on
+          a screen. True size keeps the planets and the Sun in proportion and
+          shrinks only the distances, about 380 times.
+        </AboutRow>
+        <AboutRow term="Surfaces">
+          Earth, Mars, Jupiter, Mercury and the Moon use NASA photographs.
+          The rest are painted in code.
+        </AboutRow>
+        <AboutRow term="Moons">
+          Seven of the largest are shown. Counts are as of {MOONS_AS_OF}.
+        </AboutRow>
+      </dl>
+      <p className="mt-4 text-[0.65rem] leading-relaxed text-subtle">
+        Imagery: NASA, JPL, USGS, Johns Hopkins APL, Space Science Institute.
+        NASA does not endorse this site.
+      </p>
+    </PanelShell>
+  );
+}
+
+function AboutRow({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-[0.65rem] tracking-[0.12em] text-subtle uppercase">
+        {term}
+      </dt>
+      <dd className="mt-0.5 text-muted">{children}</dd>
+    </div>
+  );
+}
+
+/** A ratio to Earth, with only as many digits as mean anything. */
+function formatTimes(x: number) {
+  if (x >= 1000) return Math.round(x).toLocaleString("en-US");
+  if (x >= 10) return x.toFixed(0);
+  if (x >= 1) return x.toFixed(1);
+  return x.toFixed(x < 0.1 ? 3 : 2);
+}
+
+function vsEarth(ratio: number, id: string, word: "wide" | "strong") {
+  if (id === "earth") return undefined;
+  const tail = word === "wide" ? "as wide as Earth" : "Earth’s";
+  return `${formatTimes(ratio)} × ${tail}`;
 }
 
 function SgrAPanel() {
   const selectSgrA = useSolar((s) => s.selectSgrA);
 
   return (
-    <aside className="pointer-events-auto absolute inset-x-3 bottom-[7.5rem] mx-auto max-h-[38vh] max-w-xl overflow-y-auto rounded-2xl bg-surface/95 p-4 shadow-[var(--shadow-border)] backdrop-blur-sm sm:bottom-28 lg:inset-x-auto lg:top-24 lg:right-6 lg:bottom-auto lg:mx-0 lg:max-h-[calc(100dvh-12rem)] lg:w-80 lg:max-w-none lg:rounded-3xl lg:p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-[0.65rem] font-medium tracking-[0.16em] text-muted uppercase">
-            Supermassive black hole
-          </p>
-          <h2 className="font-display text-3xl leading-tight tracking-tight">
-            Sagittarius A*
-          </h2>
-        </div>
-        <button
-          type="button"
-          onClick={() => selectSgrA(false)}
-          className="size-9 rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-fg"
-          aria-label="Close panel"
-        >
-          ×
-        </button>
-      </div>
-      <p className="mt-3 text-sm leading-relaxed text-muted">
-        The true center of the Milky Way. A black hole about four million times
+    <PanelShell
+      kicker={<>Supermassive black hole</>}
+      title={<>Sagittarius A*</>}
+      onClose={() => selectSgrA(false)}
+      closeLabel="Close panel"
+      summary={<>The true center of the Milky Way. A black hole about four million times
         the Sun’s mass, wrapped in a dense nuclear star cluster. You would not
         see a yellow star — only the glow of stars and hot gas around an event
-        horizon.
-      </p>
+        horizon.</>}
+    >
       <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
         <Stat label="Distance" value="26,000 ly" />
         <Stat label="Mass" value="4.3 million Suns" />
         <Stat label="Event horizon" value="~25 million km" />
         <Stat label="First imaged" value="2022" />
       </dl>
+    </PanelShell>
+  );
+}
+
+/**
+ * The frame every panel shares. On a narrow screen it opens short (name, two
+ * lines, a "More" button) so the thing it describes stays in view; the rest
+ * is one tap away. On a desktop there is room, so it is always open in full.
+ */
+function PanelShell({
+  kicker,
+  title,
+  onClose,
+  closeLabel,
+  summary,
+  startOpen = false,
+  children,
+}: {
+  kicker: ReactNode;
+  title: ReactNode;
+  onClose: () => void;
+  closeLabel: string;
+  summary?: ReactNode;
+  startOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(startOpen);
+  return (
+    <aside className={PANEL} data-panel data-open={open}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-[0.65rem] font-medium tracking-[0.16em] text-muted uppercase">
+            {kicker}
+          </p>
+          <h2 className="font-display text-3xl leading-tight tracking-tight">
+            {title}
+          </h2>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="size-11 rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-fg lg:size-9"
+          aria-label={closeLabel}
+        >
+          ×
+        </button>
+      </div>
+      {summary ? (
+        <p
+          className={cn(
+            "mt-2 text-sm leading-relaxed text-muted lg:mt-3",
+            open ? "" : "line-clamp-2 lg:line-clamp-none",
+          )}
+        >
+          {summary}
+        </p>
+      ) : null}
+      <div className={open ? "block" : "hidden lg:block"}>{children}</div>
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="mt-2 flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-bg/50 text-xs tracking-[0.12em] text-muted uppercase transition-colors duration-150 hover:text-fg lg:hidden"
+      >
+        {open ? "Less" : "More facts"}
+        <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
+      </button>
     </aside>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({
+  label,
+  value,
+  sub,
+}: {
+  label: string;
+  value: string;
+  /** A second, quieter line: the same fact in everyday terms. */
+  sub?: string;
+}) {
   return (
     <div className="rounded-xl bg-bg/50 px-3 py-2">
       <dt className="text-[0.65rem] tracking-[0.12em] text-subtle uppercase">
         {label}
       </dt>
       <dd className="mt-0.5 tabular-nums">{value}</dd>
+      {sub ? <dd className="text-xs text-muted tabular-nums">{sub}</dd> : null}
     </div>
   );
 }
