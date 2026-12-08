@@ -5,10 +5,49 @@ import { GALAXY_CENTER } from "@/lib/solar/galaxy-generate";
 import { galaxyTimeRef } from "@/lib/solar/store";
 import { GALAXY_CENTER_VEC } from "./galaxy-space";
 
-const NOISE_GLSL = /* glsl */ `
-float hash11(float n) {
-  return fract(sin(n) * 43758.5453123);
+// The look target is Gargantua in Interstellar, as described by the people
+// who rendered it: James, von Tunzelmann, Franklin and Thorne, "Gravitational
+// lensing by spinning black holes in astrophysics, and in the movie
+// Interstellar", Class. Quantum Grav. 32 (2015) 065001, arXiv:1502.03808.
+//
+// What that paper says makes the film's image:
+//  - a physically thin disc in the equatorial plane, glowing at one even
+//    temperature (4500 K), so one warm colour from edge to edge;
+//  - no Doppler or gravitational colour and brightness shifts, which would
+//    make one side blue-white and the other dim. The film left them out so
+//    the shadow stays readable;
+//  - gravity bending light from the far side of the disc up over the top of
+//    the shadow and down under the bottom, with a thin third ring hugging it;
+//  - a soft veiling glow from the camera lens.
+//
+// No frame of the film is used. The image is computed: each pixel's ray of
+// light is traced on the curved path it would follow past the hole.
+
+const HOLE_VERT = /* glsl */ `
+varying vec3 vWorld;
+void main() {
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vWorld = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
 }
+`;
+
+const HOLE_FRAG = /* glsl */ `
+varying vec3 vWorld;
+uniform vec3 uCenter;
+uniform float uTime;
+
+// Schwarzschild radius, in scene units. The shadow a distant camera sees is
+// 2.6 times wider than this, which matches the 5.2-unit shadow the
+// screen-space lens pass assumes.
+const float RS = 2.0;
+// Just outside the photon sphere (1.5 RS). Any wider and the gap between
+// disc and hole shows as dark notches where the disc crosses the shadow.
+const float R_IN = 3.3;
+const float R_OUT = 27.0;
+const float R_FAR = 44.0;
+
+float hash11(float n) { return fract(sin(n) * 43758.5453123); }
 float noise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
@@ -22,122 +61,109 @@ float noise(vec2 p) {
 float fbm(vec2 p) {
   float v = 0.0;
   float a = 0.5;
-  for (int i = 0; i < 5; i++) {
+  for (int i = 0; i < 4; i++) {
     v += a * noise(p);
     p = p * 2.07 + 9.2;
     a *= 0.5;
   }
   return v;
 }
-vec3 diskShade(float r, float ang, float t) {
-  float lr = log(max(r, 0.2));
-  vec2 ring = vec2(cos(ang), sin(ang));
-  float n = fbm(ring * 2.6 + vec2(lr * 3.6 - t * 0.16, t * 0.05));
-  float n2 = fbm(ring * 4.4 + vec2(r * 0.32, -t * 0.3));
-  float flow = clamp(n * 0.55 + n2 * 0.6, 0.0, 1.0);
-  float swirl = 0.5 + 0.5 * sin(4.0 * ang - 9.0 * lr + t * 0.5);
-  flow = mix(flow, swirl, 0.28);
-  float dop = pow(clamp(0.5 + 0.5 * sin(ang - 0.7), 0.0, 1.0), 1.15);
-  vec3 cool = vec3(0.18, 0.03, 0.01);
-  vec3 warm = vec3(1.0, 0.38, 0.08);
-  vec3 hot = vec3(1.0, 0.92, 0.72);
-  vec3 col = mix(cool, warm, flow);
-  col = mix(col, hot, pow(flow, 1.4) * (0.35 + dop));
-  col *= 0.45 + flow * 1.1;
-  col *= 0.7 + dop * 1.85;
-  return col * 1.65;
+
+// Light the disc gives off at radius rho, angle ang. One colour throughout,
+// as in the film; only the brightness varies.
+vec4 disc(float rho, float ang) {
+  float x = (rho - R_IN) / (R_OUT - R_IN);
+  // Gas nearer the hole orbits faster, so the streaks shear into spirals.
+  float turn = ang + uTime * 1.6 / pow(rho, 1.5) * 6.0;
+  vec2 ring = vec2(cos(turn), sin(turn));
+  // Long concentric streaks: fine across the disc, stretched along it.
+  float lanes = fbm(vec2(rho * 2.6, 0.0) + ring * 1.4);
+  float fine = fbm(vec2(rho * 9.0, 3.0) + ring * 3.2);
+  float clump = fbm(ring * 2.2 + vec2(rho * 0.35, 7.0));
+  float body = 0.42 + 0.55 * lanes + 0.3 * fine * lanes;
+  body *= 0.72 + 0.5 * clump;
+  // Brightest just outside the inner edge, falling away outward.
+  float inner = smoothstep(0.0, 0.035, x);
+  float outer = 1.0 - smoothstep(0.55, 1.0, x);
+  float fall = 0.28 + 1.5 * exp(-x * 3.4);
+  float lum = body * fall * inner * outer;
+  // 4500 K: a warm white leaning to orange, deepening where the gas is thin.
+  vec3 col = mix(vec3(1.0, 0.4, 0.09), vec3(1.0, 0.84, 0.58), clamp(lum * 0.8, 0.0, 1.0));
+  float opacity = clamp(inner * outer * (0.55 + 0.6 * body), 0.0, 1.0);
+  return vec4(col * lum * 3.6, opacity);
 }
-`;
 
-const LENS_VERT = /* glsl */ `
-varying vec3 vWorld;
-varying vec2 vUv;
 void main() {
-  vUv = uv;
-  vec4 w = modelMatrix * vec4(position, 1.0);
-  vWorld = w.xyz;
-  gl_Position = projectionMatrix * viewMatrix * w;
-}
-`;
+  vec3 pos = cameraPosition - uCenter;
+  vec3 dir = normalize(vWorld - cameraPosition);
 
-const LENS_FRAG = /* glsl */ `
-varying vec3 vWorld;
-varying vec2 vUv;
-uniform vec3 uCenter;
-uniform float uTime;
-${NOISE_GLSL}
-void main() {
-  const float HALF = 36.0;
-  const float rSh = 5.15;
-  const float rPh = 6.05;
-  const float rIn = 6.6;
-  const float rOut = 26.0;
+  // Jump straight to the sphere the hole matters inside.
+  float bq = dot(pos, dir);
+  float cq = dot(pos, pos) - R_FAR * R_FAR;
+  float disq = bq * bq - cq;
 
-  vec3 ro = cameraPosition - uCenter;
-  vec3 rd = normalize(vWorld - cameraPosition);
+  // The hole sits in the brightest part of the galaxy, and against that
+  // haze the disc was a pale thing on a pale ground. A camera exposed for
+  // the disc would lose the faint surroundings, so do the same: a dark veil
+  // over the whole view, deepest at the hole, and let the disc be the light.
+  vec3 hv0 = cross(pos, dir);
+  float miss = length(hv0);
+  float veil = 0.88 * exp(-miss / 80.0) * (1.0 - smoothstep(150.0, 205.0, miss));
+  if (disq < 0.0) {
+    if (veil < 0.012) discard;
+    gl_FragColor = vec4(0.0, 0.0, 0.0, veil);
+    return;
+  }
+  float tEnter = -bq - sqrt(disq);
+  if (tEnter > 0.0) pos += dir * tEnter;
+
+  // Bending of light round a non-spinning hole. For a photon the pull works
+  // out to -(3/2) RS h^2 r / |r|^5, with h the conserved angular momentum
+  // per unit mass; stepping that gives the true curved path.
+  vec3 hv = cross(pos, dir);
+  float h2 = dot(hv, hv);
+
   vec3 col = vec3(0.0);
   float alpha = 0.0;
+  bool swallowed = false;
 
-  if (abs(rd.y) > 0.0015) {
-    float t = -ro.y / rd.y;
-    if (t > 0.05) {
-      vec3 hit = ro + rd * t;
+  for (int i = 0; i < 190; i++) {
+    float r = length(pos);
+    if (r < RS * 1.02) { swallowed = true; break; }
+    if (r > R_FAR * 1.02 && dot(pos, dir) > 0.0) break;
+    // Small steps where the path curves hard, long ones in the clear.
+    float dt = clamp(r * 0.04, 0.03, 2.2);
+    vec3 acc = -1.5 * RS * h2 * pos / pow(r, 5.0);
+    vec3 nextDir = normalize(dir + acc * dt);
+    vec3 next = pos + nextDir * dt;
+
+    // Crossing the plane of the disc?
+    if (pos.y * next.y < 0.0) {
+      float k = pos.y / (pos.y - next.y);
+      vec3 hit = mix(pos, next, k);
       float rho = length(hit.xz);
-      float ang = atan(hit.z, hit.x);
-      float tApp = max(-dot(ro, rd), 0.0);
-      float b = length(cross(ro, rd));
-      bool behind = t > tApp + 0.4;
-      bool blocked = behind && b < rSh;
-      if (!blocked && rho > rIn && rho < rOut) {
-        float inner = smoothstep(rIn, rIn + 2.2, rho);
-        float outer = 1.0 - smoothstep(rOut * 0.62, rOut, rho);
-        float dens = inner * outer * 1.05;
-        col += diskShade(rho, ang, uTime) * dens;
-        alpha = max(alpha, dens);
+      if (rho > R_IN && rho < R_OUT) {
+        vec4 d = disc(rho, atan(hit.z, hit.x));
+        col += (1.0 - alpha) * d.rgb * d.a;
+        alpha += (1.0 - alpha) * d.a;
+        if (alpha > 0.985) break;
       }
     }
+    pos = next;
+    dir = nextDir;
   }
 
-  vec2 uv = vUv * 2.0 - 1.0;
-  float r = length(uv);
-  if (r > 1.0) discard;
-  float rw = r * HALF;
-  float phi = atan(uv.y, uv.x);
-  float dop = pow(clamp(0.5 + 0.5 * sin(phi - 0.55), 0.0, 1.0), 1.18);
-  float top = smoothstep(-0.4, 0.55, uv.y);
+  if (swallowed) alpha = 1.0;
+  alpha = max(alpha, veil);
+  if (alpha < 0.012) discard;
 
-  float shadow = 1.0 - smoothstep(rSh - 0.2, rSh + 0.75, rw);
-
-  float wrapBand =
-    smoothstep(rSh * 0.88, rSh + 0.35, rw) *
-    (1.0 - smoothstep(rPh + 0.35, rPh + 3.4, rw));
-  float wrap = wrapBand * (0.22 + 0.78 * top);
-  float wrapRho = mix(rIn, rOut * 0.5, clamp((rw - rSh) / 5.0, 0.0, 1.0));
-  float wrapAng = phi + 3.14159265;
-  col += diskShade(wrapRho, wrapAng, uTime) * wrap * (1.15 + dop * 1.1);
-  alpha = max(alpha, wrap * 0.9);
-
-  float photon = exp(-pow((rw - rPh) * 2.7, 2.0));
-  float photon2 = exp(-pow((rw - rPh * 1.22) * 4.6, 2.0)) * 0.55;
-  col += vec3(1.0, 0.86, 0.55) * (photon * 2.15 + photon2 * 1.4) * (0.7 + dop * 2.2);
-  alpha = max(alpha, (photon + photon2) * (0.75 + dop * 0.3));
-
-  float hole = shadow * (1.0 - wrap * 0.9) * (1.0 - photon);
-  // Fully opaque and fully black. At 0.9 the bright bulge behind showed
-  // through and the event horizon rendered as a tan disc.
-  col *= 1.0 - hole;
-  alpha = max(alpha, hole);
-
-  if (alpha < 0.02) discard;
-  // Filmic shoulder. The old knee (col / (1 + 0.18 col)) still let the disc
-  // reach ~3x white, so the whole near side clipped and bloom flooded the
-  // shadow. This rolls off and tops out at 1, which keeps the
-  // orange-to-white gradient in the gas and leaves only the photon ring hot.
-  // Applied to the peak channel and scaled back, so the hue survives: a
-  // per-channel curve bleached the orange gas to cream.
+  // Shoulder on the peak channel, scaled back, so the hue holds while the
+  // brightest gas rolls off instead of clipping.
   float peak = max(col.r, max(col.g, col.b));
-  col *= (1.0 - exp(-peak * 0.75)) / max(peak, 1e-4);
-  gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+  // Tops out a little above white, so the brightest gas feeds the bloom
+  // that stands in for the film's lens glow.
+  col *= 1.5 * (1.0 - exp(-peak * 0.7)) / max(peak, 1e-4);
+  gl_FragColor = vec4(col, alpha);
 }
 `;
 
@@ -161,11 +187,11 @@ export function BlackHole() {
       </mesh>
       <group ref={billboard}>
         <mesh renderOrder={50}>
-          <planeGeometry args={[72, 72]} />
+          <planeGeometry args={[420, 420]} />
           <shaderMaterial
             ref={diskMat}
-            vertexShader={LENS_VERT}
-            fragmentShader={LENS_FRAG}
+            vertexShader={HOLE_VERT}
+            fragmentShader={HOLE_FRAG}
             uniforms={{
               uTime: { value: 0 },
               uCenter: { value: GALAXY_CENTER_VEC },
