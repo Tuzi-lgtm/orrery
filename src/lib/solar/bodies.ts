@@ -20,6 +20,9 @@ export interface SatelliteDef {
   period: number;
   color: string;
   phase: number;
+  realDiameterKm: number;
+  realPeriodDays: number;
+  fact: string;
 }
 
 export interface BodyDef {
@@ -40,6 +43,19 @@ export interface BodyDef {
   realPeriodDays: number;
   realDiameterKm: number;
   moons: number;
+  /** Mass in Earth masses. */
+  massEarths: number;
+  /** Gravity at the surface, or at the cloud tops for the giants, in m/s². */
+  gravity: number;
+  /** One turn on its axis, as shown. */
+  day: string;
+  /** Typical temperature, as shown. */
+  temp: string;
+  /** Mean longitude at J2000 and its rate, for placing the planet today. */
+  meanLonDeg: number;
+  meanLonRate: number;
+  /** Longitude of perihelion: which way the long axis of the orbit points. */
+  periLonDeg: number;
   fact: string;
   rings?: { inner: number; outer: number };
   satellites?: SatelliteDef[];
@@ -69,6 +85,13 @@ export const BODIES: BodyDef[] = [
     realPeriodDays: 0,
     realDiameterKm: 1_392_700,
     moons: 0,
+    massEarths: 333000,
+    gravity: 274,
+    day: "about 27 days",
+    temp: "5,500 °C at the surface",
+    meanLonDeg: 0,
+    meanLonRate: 0,
+    periLonDeg: 0,
     fact: "A G-type main-sequence star holding the system in place. More than 99% of the mass lives here.",
     textureSeed: 1,
   },
@@ -89,6 +112,13 @@ export const BODIES: BodyDef[] = [
     realPeriodDays: 88,
     realDiameterKm: 4_879,
     moons: 0,
+    massEarths: 0.055,
+    gravity: 3.7,
+    day: "59 days",
+    temp: "−180 to 430 °C",
+    meanLonDeg: 252.251,
+    meanLonRate: 149472.674,
+    periLonDeg: 77.457,
     fact: "The innermost world. Days last longer than years, and the sky never holds a moon.",
     textureSeed: 11,
   },
@@ -109,6 +139,13 @@ export const BODIES: BodyDef[] = [
     realPeriodDays: 225,
     realDiameterKm: 12_104,
     moons: 0,
+    massEarths: 0.815,
+    gravity: 8.87,
+    day: "243 days, backwards",
+    temp: "465 °C",
+    meanLonDeg: 181.98,
+    meanLonRate: 58517.816,
+    periLonDeg: 131.564,
     fact: "A runaway greenhouse wrapped in sulfuric clouds. It spins backwards, and slower than it orbits.",
     textureSeed: 23,
   },
@@ -129,6 +166,13 @@ export const BODIES: BodyDef[] = [
     realPeriodDays: 365.25,
     realDiameterKm: 12_742,
     moons: 1,
+    massEarths: 1,
+    gravity: 9.81,
+    day: "23 h 56 min",
+    temp: "15 °C on average",
+    meanLonDeg: 100.464,
+    meanLonRate: 35999.372,
+    periLonDeg: 102.937,
     fact: "The only world known to carry liquid oceans and a living atmosphere. One large moon keeps the tilt steady.",
     textureSeed: 42,
     satellites: [
@@ -139,6 +183,9 @@ export const BODIES: BodyDef[] = [
         period: visPeriod(27.3),
         color: "#c5c1b6",
         phase: 0.6,
+        realDiameterKm: 3475,
+        realPeriodDays: 27.3,
+        fact: "The only other world people have walked on. It keeps one face to Earth, and its pull raises the tides.",
       },
     ],
   },
@@ -159,6 +206,13 @@ export const BODIES: BodyDef[] = [
     realPeriodDays: 687,
     realDiameterKm: 6_779,
     moons: 2,
+    massEarths: 0.107,
+    gravity: 3.71,
+    day: "24 h 37 min",
+    temp: "−65 °C on average",
+    meanLonDeg: 355.447,
+    meanLonRate: 19140.303,
+    periLonDeg: 336.056,
     fact: "A cold desert of iron dust and ancient riverbeds. Polar ice caps grow and shrink with the long seasons.",
     textureSeed: 57,
   },
@@ -179,13 +233,60 @@ export const BODIES: BodyDef[] = [
     realPeriodDays: 4_333,
     realDiameterKm: 139_820,
     moons: 115,
+    massEarths: 318,
+    gravity: 24.8,
+    day: "9 h 56 min",
+    temp: "−110 °C at the cloud tops",
+    meanLonDeg: 34.396,
+    meanLonRate: 3034.746,
+    periLonDeg: 14.728,
     fact: "The largest planet, a ball of hydrogen and helium with no solid surface. The Great Red Spot is a storm wider than Earth, watched for at least 190 years.",
     textureSeed: 71,
     satellites: [
-      { name: "Io", orbit: 2.55, radius: 0.08, period: 2.1, color: "#e0c46a", phase: 0.2 },
-      { name: "Europa", orbit: 3.15, radius: 0.07, period: 3.5, color: "#d5d8dc", phase: 1.4 },
-      { name: "Ganymede", orbit: 3.9, radius: 0.1, period: 5.4, color: "#9a8b76", phase: 2.1 },
-      { name: "Callisto", orbit: 4.75, radius: 0.09, period: 7.6, color: "#6d675e", phase: 3.0 },
+      {
+        name: "Io",
+        orbit: 2.55,
+        radius: 0.08,
+        period: 2.1,
+        color: "#e0c46a",
+        phase: 0.2,
+        realDiameterKm: 3643,
+        realPeriodDays: 1.77,
+        fact: "The most volcanic body known. Jupiter's gravity kneads its interior, and hundreds of volcanoes repaint the surface in sulphur.",
+      },
+      {
+        name: "Europa",
+        orbit: 3.15,
+        radius: 0.07,
+        period: 3.5,
+        color: "#d5d8dc",
+        phase: 1.4,
+        realDiameterKm: 3122,
+        realPeriodDays: 3.55,
+        fact: "A shell of ice over a salt-water ocean holding more water than all of Earth's seas.",
+      },
+      {
+        name: "Ganymede",
+        orbit: 3.9,
+        radius: 0.1,
+        period: 5.4,
+        color: "#9a8b76",
+        phase: 2.1,
+        realDiameterKm: 5268,
+        realPeriodDays: 7.15,
+        fact: "The largest moon in the solar system, bigger than Mercury, and the only moon with its own magnetic field.",
+      },
+      {
+        name: "Callisto",
+        orbit: 4.75,
+        radius: 0.09,
+        period: 7.6,
+        color: "#6d675e",
+        phase: 3.0,
+        realDiameterKm: 4821,
+        realPeriodDays: 16.69,
+        fact: "One of the most heavily cratered surfaces known, almost unchanged for four billion years.",
+      },
     ],
   },
   {
@@ -205,11 +306,28 @@ export const BODIES: BodyDef[] = [
     realPeriodDays: 10_759,
     realDiameterKm: 116_460,
     moons: 293,
+    massEarths: 95.2,
+    gravity: 10.4,
+    day: "10 h 34 min",
+    temp: "−140 °C at the cloud tops",
+    meanLonDeg: 49.954,
+    meanLonRate: 1222.494,
+    periLonDeg: 92.599,
     fact: "The ringed giant. Ice and dust orbit in a sheet thin enough to vanish when seen edge-on.",
     textureSeed: 88,
     rings: { inner: 1.45, outer: 2.45 },
     satellites: [
-      { name: "Titan", orbit: 3.6, radius: 0.11, period: 6.2, color: "#c9a46a", phase: 0.9 },
+      {
+        name: "Titan",
+        orbit: 3.6,
+        radius: 0.11,
+        period: 6.2,
+        color: "#c9a46a",
+        phase: 0.9,
+        realDiameterKm: 5150,
+        realPeriodDays: 15.95,
+        fact: "The only moon with a thick atmosphere, and the only place besides Earth with rivers and seas, here of liquid methane.",
+      },
     ],
   },
   {
@@ -229,6 +347,13 @@ export const BODIES: BodyDef[] = [
     realPeriodDays: 30_687,
     realDiameterKm: 50_724,
     moons: 29,
+    massEarths: 14.5,
+    gravity: 8.87,
+    day: "17 h 14 min, backwards",
+    temp: "−195 °C at the cloud tops",
+    meanLonDeg: 313.238,
+    meanLonRate: 428.482,
+    periLonDeg: 170.954,
     fact: "An ice giant rolled onto its side. Seasons last decades, and the rings stand almost vertical.",
     textureSeed: 101,
     rings: { inner: 1.35, outer: 1.7 },
@@ -250,10 +375,27 @@ export const BODIES: BodyDef[] = [
     realPeriodDays: 60_190,
     realDiameterKm: 49_244,
     moons: 16,
+    massEarths: 17.1,
+    gravity: 11.15,
+    day: "16 h 6 min",
+    temp: "−200 °C at the cloud tops",
+    meanLonDeg: 304.88,
+    meanLonRate: 218.459,
+    periLonDeg: 44.965,
     fact: "The farthest planet, still stormy. Winds here are the fastest measured in the solar system.",
     textureSeed: 119,
     satellites: [
-      { name: "Triton", orbit: 1.85, radius: 0.08, period: 4.4, color: "#c8c2b4", phase: 1.2 },
+      {
+        name: "Triton",
+        orbit: 1.85,
+        radius: 0.08,
+        period: 4.4,
+        color: "#c8c2b4",
+        phase: 1.2,
+        realDiameterKm: 2707,
+        realPeriodDays: 5.88,
+        fact: "It orbits backwards, so it was probably captured from the Kuiper belt. Geysers of nitrogen erupt from its frozen surface.",
+      },
     ],
   },
 ];
@@ -265,6 +407,25 @@ export const BODIES: BodyDef[] = [
  * number is visibly stale rather than silently wrong.
  */
 export const MOONS_AS_OF = "Dec 2026";
+
+/**
+ * Start every planet where it really is today. Mean longitude advances at a
+ * known rate from its J2000 value; subtracting the longitude of perihelion
+ * gives the mean anomaly, which is what `phase` is. Good to a degree or so,
+ * which is far finer than anyone can see here.
+ *
+ * Only the START is real. Orbital speeds are compressed (see `visPeriod`), so
+ * the model drifts away from the real sky as soon as it runs.
+ */
+export function placeAtDate(date: Date) {
+  const centuries = (date.getTime() - Date.UTC(2000, 0, 1, 12)) / (36525 * 86_400_000);
+  for (const body of BODIES) {
+    if (body.orbitRadius === 0) continue;
+    const meanLon = body.meanLonDeg + body.meanLonRate * centuries;
+    body.phase = (((meanLon - body.periLonDeg) % 360) * Math.PI) / 180;
+  }
+}
+placeAtDate(new Date());
 
 export const PLANETS = BODIES.filter((b) => b.id !== "sun");
 export const SUN = BODIES[0]!;
@@ -303,6 +464,18 @@ export function satOrbit(
 ) {
   if (mode === "visual") return sat.orbit;
   return sat.orbit * (bodyRadius(parent, mode) / parent.radius) * 2.4;
+}
+
+/**
+ * While a planet is selected its orbit is slowed so one lap takes at least
+ * this many seconds at 1x. Unslowed, Mercury laps the Sun in 4.3 s and Earth
+ * in 8.8 s, which is a fine overview and a dizzying close-up.
+ */
+const FOCUS_ORBIT_SECONDS = 75;
+
+export function focusOrbitFactor(body: BodyDef) {
+  if (body.orbitRadius === 0) return 1;
+  return Math.min(1, body.period / FOCUS_ORBIT_SECONDS);
 }
 
 export const KIND_LABEL: Record<BodyKind, string> = {
@@ -356,11 +529,17 @@ export function orbitPoint(
   const meanAnomaly = (time / body.period) * Math.PI * 2 + body.phase;
   const angle = eccentricAnomaly(meanAnomaly, e);
   const b = a * Math.sqrt(1 - e * e);
-  const x = Math.cos(angle) * a - a * e;
-  const z = Math.sin(angle) * b;
-  const y = Math.sin(angle) * body.inclination * a * 0.08;
-  out.x = x;
-  out.y = y;
-  out.z = z;
+  // In the orbit's own frame: perihelion on +x, Sun at the focus.
+  const px = Math.cos(angle) * a - a * e;
+  const pz = Math.sin(angle) * b;
+  // Turn the ellipse so its perihelion points the way the real one does, and
+  // run it counter-clockwise seen from the north (+y), as the planets do.
+  // With y up that is from +x towards -z, hence the minus on z.
+  const w = (body.periLonDeg * Math.PI) / 180;
+  const cw = Math.cos(w);
+  const sw = Math.sin(w);
+  out.x = px * cw - pz * sw;
+  out.y = Math.sin(angle) * body.inclination * a * 0.08;
+  out.z = -(px * sw + pz * cw);
   return out;
 }
