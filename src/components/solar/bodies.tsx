@@ -11,28 +11,37 @@ import {
   Mesh,
   Object3D,
   RingGeometry,
+  ShaderMaterial,
+  Vector3,
   type Texture,
 } from "three";
 import {
   PLANETS,
   SUN,
-  EARTH,
   bodyOrbit,
   bodyRadius,
+  focusOrbitFactor,
+  getBody,
   orbitPoint,
   satOrbit,
   satRadius,
   type BodyDef,
   type BodyId,
 } from "@/lib/solar/bodies";
-import { bodyWorldPos, simTimeRef, useSolar } from "@/lib/solar/store";
+import {
+  bodyWorldPos,
+  orbitTimeRef,
+  simTimeRef,
+  useSolar,
+} from "@/lib/solar/store";
+import { loadRealMap } from "@/lib/solar/real-maps";
 import { FRAME } from "@/lib/solar/frame-order";
 import { makeGlowTexture, makeRingTexture } from "@/lib/solar/textures";
 import { requestTexture } from "@/lib/solar/texture-client";
 import type { TextureKind } from "@/lib/solar/texture-paint";
 import { PlanetMaterial } from "./planet-material";
 import { usePick } from "./use-pick";
-import { SunMaterial } from "./sun-material";
+import { Corona, Prominences, SunMaterial } from "./sun-material";
 
 const scratch = { x: 0, y: 0, z: 0 };
 const dummy = new Object3D();
@@ -77,12 +86,45 @@ function useAsyncTexture(
   return tex;
 }
 
+/** Photographic map for the bodies that have one; null for the rest. */
+function useRealMap(id: string) {
+  const [tex, setTex] = useState<Texture | null>(null);
+  useEffect(() => {
+    const pending = loadRealMap(id);
+    if (!pending) return;
+    let live = true;
+    let created: Texture | null = null;
+    pending.then(
+      (next) => {
+        if (!live) return next.dispose();
+        created = next;
+        setTex(next);
+      },
+      // A failed download is not an error state: the painted map stays.
+      () => {},
+    );
+    return () => {
+      live = false;
+      created?.dispose();
+      setTex(null);
+    };
+  }, [id]);
+  return tex;
+}
+
+/** Eased 0..1 multiplier on orbital motion; see `focusOrbitFactor`. */
+let orbitEase = 1;
+
 export function SimulationClock() {
   useFrame((_, delta) => {
-    const { paused, speed } = useSolar.getState();
+    const { paused, speed, selectedId, galaxyView } = useSolar.getState();
     const d = Math.min(delta, 0.1);
+    const target =
+      selectedId && !galaxyView ? focusOrbitFactor(getBody(selectedId)) : 1;
+    orbitEase += (target - orbitEase) * Math.min(1, d * 2.2);
     if (paused) return;
     simTimeRef.current += d * speed;
+    orbitTimeRef.current += d * speed * orbitEase;
   }, FRAME.clock);
   return null;
 }
@@ -94,7 +136,6 @@ export function Star() {
   const scaleMode = useSolar((s) => s.scaleMode);
   const pick = usePick(() => select("sun"));
   const radius = bodyRadius(SUN, scaleMode);
-  const glow = scaleMode === "true" ? radius * 4.4 : 14;
   const haze = scaleMode === "true" ? radius * 10 : 32;
 
   useFrame(() => {
@@ -115,32 +156,25 @@ export function Star() {
   return (
     <group ref={group}>
       <mesh {...pick}>
-        <sphereGeometry args={[radius, 64, 64]} />
+        <sphereGeometry args={[radius, 160, 120]} />
         <SunMaterial />
       </mesh>
-      <sprite scale={[glow, glow, 1]}>
-        <spriteMaterial
-          map={glowTex}
-          transparent
-          depthWrite={false}
-          blending={AdditiveBlending}
-          opacity={0.85}
-        />
-      </sprite>
+      <Prominences radius={radius} />
+      <Corona radius={radius} />
       <sprite scale={[haze, haze, 1]}>
         <spriteMaterial
           map={glowTex}
           transparent
           depthWrite={false}
           blending={AdditiveBlending}
-          opacity={0.28}
+          opacity={0.07}
         />
       </sprite>
-      <pointLight
-        color="#fff6e0"
-        intensity={scaleMode === "true" ? 22000 : 3200}
-        decay={2}
-      />
+      {/* No falloff. With inverse-square decay Mercury got 60x the light
+          Neptune did, so one clipped to white while the other sat in the
+          dark, and a shader hack dimmed the inner planets to compensate.
+          An orrery wants every world exposed the same. */}
+      <pointLight color="#fff4e2" intensity={5.2} decay={0} />
       <BodyLabel id="sun" name="Sun" radius={radius} />
     </group>
   );
@@ -150,7 +184,9 @@ export function Planet({ body }: { body: BodyDef }) {
   const group = useRef<Group>(null);
   const spin = useRef<Group>(null);
   const rocky = body.kind === "terrestrial";
-  const tex = useAsyncTexture("planet", body.id, body.textureSeed);
+  const painted = useAsyncTexture("planet", body.id, body.textureSeed);
+  const real = useRealMap(body.id);
+  const tex = real ?? painted;
   const bump = useAsyncTexture("bump", body.id, body.textureSeed, rocky);
   const cloudTex = useAsyncTexture(
     "cloud",
@@ -160,14 +196,31 @@ export function Planet({ body }: { body: BodyDef }) {
   );
   const select = useSolar((s) => s.select);
   const scaleMode = useSolar((s) => s.scaleMode);
+  const dotTex = useDisposableTexture(makeGlowTexture);
   const pick = usePick(() => select(body.id));
   const radius = bodyRadius(body, scaleMode);
+  // Shared with the shaders, which need to know where the globe is to cast
+  // the ring's shadow on it and its shadow on the ring.
+  const center = useMemo(() => new Vector3(), []);
+  const ring = useMemo(
+    () =>
+      body.rings
+        ? {
+            inner: radius * body.rings.inner,
+            outer: radius * body.rings.outer,
+            // The ring lies in the equator: local +Y after the axial tilt.
+            normal: new Vector3(-Math.sin(body.tilt), Math.cos(body.tilt), 0),
+          }
+        : null,
+    [body, radius],
+  );
 
   useFrame(() => {
     const g = group.current;
     if (!g) return;
-    orbitPoint(body, simTimeRef.current, scratch, scaleMode);
+    orbitPoint(body, orbitTimeRef.current, scratch, scaleMode);
     g.position.set(scratch.x, scratch.y, scratch.z);
+    center.set(scratch.x, scratch.y, scratch.z);
     let pos = bodyWorldPos.get(body.id);
     if (!pos) {
       pos = { x: scratch.x, y: scratch.y, z: scratch.z };
@@ -184,37 +237,62 @@ export function Planet({ body }: { body: BodyDef }) {
 
   return (
     <group ref={group}>
-      <group ref={spin} rotation={[0, 0, body.tilt]}>
-        <mesh {...pick}>
-          <sphereGeometry args={[radius, 96, 64]} />
-          <PlanetMaterial
-            map={tex}
-            fallbackColor={body.color}
-            bumpMap={rocky ? bump : null}
-            bumpScale={rocky ? 0.055 : 0}
-            roughness={rocky ? 0.82 : 0.48}
-            gas={body.kind === "gas-giant" || body.kind === "ice-giant"}
-            atmosphere={body.id === "earth"}
-            refDist={bodyOrbit(EARTH, scaleMode)}
-          />
-        </mesh>
-        {body.id === "earth" && cloudTex ? (
-          <mesh>
-            <sphereGeometry args={[radius * 1.018, 64, 48]} />
-            <meshStandardMaterial
-              map={cloudTex}
-              transparent
-              opacity={0.28}
-              depthWrite={false}
-              roughness={1}
+      {/* Tilt on the outer group, spin on the inner one. With both on one
+          group three applies the tilt first and the spin second, so the
+          tilted axis itself was carried round the vertical: Saturn's rings
+          tumbled like a spun coin and Uranus's sideways pole swept a circle. */}
+      <group rotation={[0, 0, body.tilt]}>
+        <group ref={spin}>
+          <mesh {...pick}>
+            <sphereGeometry args={[radius, 96, 64]} />
+            <PlanetMaterial
+              map={tex}
+              fallbackColor={body.color}
+              bumpMap={rocky && !real ? bump : null}
+              bumpScale={rocky && !real ? 0.055 : 0}
+              roughness={rocky ? 0.86 : 0.92}
+              gas={body.kind === "gas-giant" || body.kind === "ice-giant"}
+              atmosphere={body.id === "earth"}
+              detail={real ? 0 : 1}
+              center={center}
+              ring={ring}
             />
           </mesh>
-        ) : null}
-        {body.rings ? <PlanetRings body={body} radius={radius} /> : null}
+          {body.id === "earth" && cloudTex ? (
+            <mesh>
+              <sphereGeometry args={[radius * 1.018, 64, 48]} />
+              <meshStandardMaterial
+                map={cloudTex}
+                transparent
+                opacity={0.28}
+                depthWrite={false}
+                roughness={1}
+              />
+            </mesh>
+          ) : null}
+          {body.rings ? (
+            <PlanetRings body={body} radius={radius} center={center} />
+          ) : null}
+        </group>
       </group>
       {body.satellites?.map((sat) => (
         <Satellite key={sat.name} parent={body} sat={sat} />
       ))}
+      {/* In true-size mode the inner planets are smaller than a pixel from
+          the wide shot. A fixed-size dot keeps them findable; it sits behind
+          the globe as soon as the globe is big enough to see. */}
+      {scaleMode === "true" ? (
+        <sprite scale={[0.007, 0.007, 1]}>
+          <spriteMaterial
+            map={dotTex}
+            color={body.color}
+            sizeAttenuation={false}
+            transparent
+            depthWrite={false}
+            opacity={0.9}
+          />
+        </sprite>
+      ) : null}
       <BodyLabel id={body.id} name={body.name} radius={radius} />
     </group>
   );
@@ -240,7 +318,51 @@ function createRingGeometry(inner: number, outer: number) {
   return geo;
 }
 
-function PlanetRings({ body, radius }: { body: BodyDef; radius: number }) {
+const RING_VERT = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vWorld;
+  void main() {
+    vUv = uv;
+    vec4 w = modelMatrix * vec4(position, 1.0);
+    vWorld = w.xyz;
+    gl_Position = projectionMatrix * viewMatrix * w;
+  }
+`;
+
+// Rings are countless bright ice grains, not a matte sheet. Lit as a surface
+// they went dark whenever the Sun was low over the ring plane, which is
+// always, and read muddier than the planet. So: constant brightness, cut only
+// by the planet's shadow.
+const RING_FRAG = /* glsl */ `
+  uniform sampler2D uMap;
+  uniform vec3 uCenter;
+  uniform float uPlanetR;
+  uniform float uGain;
+  varying vec2 vUv;
+  varying vec3 vWorld;
+  void main() {
+    vec4 tex = texture2D(uMap, vUv);
+    if (tex.a < 0.02) discard;
+    // Sun at the world origin: is the globe between this grain and the Sun?
+    vec3 toSun = normalize(-vWorld);
+    vec3 v = uCenter - vWorld;
+    float along = dot(v, toSun);
+    float miss = sqrt(max(dot(v, v) - along * along, 0.0));
+    float shadow = along > 0.0 ? 1.0 - smoothstep(uPlanetR * 0.97, uPlanetR * 1.03, miss) : 0.0;
+    gl_FragColor = vec4(tex.rgb * uGain * (1.0 - 0.93 * shadow), tex.a);
+    #include <colorspace_fragment>
+  }
+`;
+
+function PlanetRings({
+  body,
+  radius,
+  center,
+}: {
+  body: BodyDef;
+  radius: number;
+  center: Vector3;
+}) {
   const factory = useMemo(
     () => () => makeRingTexture(body.id === "uranus" ? "uranus" : "saturn"),
     [body.id],
@@ -256,17 +378,28 @@ function PlanetRings({ body, radius }: { body: BodyDef; radius: number }) {
 
   useEffect(() => () => geometry.dispose(), [geometry]);
 
+  const mat = useRef<ShaderMaterial>(null);
+  const uniforms = useMemo(
+    () => ({
+      uMap: { value: tex },
+      uCenter: { value: center },
+      uPlanetR: { value: radius },
+      uGain: { value: body.id === "uranus" ? 0.7 : 1.15 },
+    }),
+    [tex, center, radius, body.id],
+  );
+
   if (!body.rings) return null;
   return (
     <mesh geometry={geometry} rotation={[Math.PI / 2, 0, 0]}>
-      <meshStandardMaterial
-        map={tex}
+      <shaderMaterial
+        ref={mat}
+        vertexShader={RING_VERT}
+        fragmentShader={RING_FRAG}
+        uniforms={uniforms}
         transparent
         side={DoubleSide}
         depthWrite={false}
-        roughness={0.72}
-        metalness={0.12}
-        alphaTest={0.02}
       />
     </mesh>
   );
@@ -281,21 +414,57 @@ function Satellite({
 }) {
   const ref = useRef<Mesh>(null);
   const scaleMode = useSolar((s) => s.scaleMode);
-  const tex = useAsyncTexture("moon", sat.name, sat.name.length * 13);
+  const painted = useAsyncTexture("moon", sat.name, sat.name.length * 13);
+  const real = useRealMap(sat.name);
+  const tex = real ?? painted;
   const radius = satRadius(parent, sat, scaleMode);
   const orbit = satOrbit(parent, sat, scaleMode);
+  const selectMoon = useSolar((s) => s.selectMoon);
+  const parentSelected = useSolar((s) => s.selectedId === parent.id);
+  const active = useSolar((s) => s.moonName === sat.name && s.selectedId === parent.id);
+  const showLabels = useSolar((s) => s.showLabels && !s.clean);
+  const pick = usePick(() => selectMoon(parent.id, sat.name));
+  // Counter-clockwise seen from the north, like the planets. Triton is the
+  // one large moon that really does go the other way.
+  const dir = sat.name === "Triton" ? 1 : -1;
   useFrame(() => {
     if (!ref.current) return;
     const a = (simTimeRef.current / sat.period) * Math.PI * 2 + sat.phase;
-    ref.current.position.set(Math.cos(a) * orbit, 0, Math.sin(a) * orbit);
+    ref.current.position.set(Math.cos(a) * orbit, 0, dir * Math.sin(a) * orbit);
   }, FRAME.bodies);
   return (
-    <mesh ref={ref}>
+    <mesh ref={ref} {...pick}>
+      {/* Named only while its planet is selected; from the wide shot seven
+          more labels would bury the planets. */}
+      {parentSelected && showLabels ? (
+        <Html
+          position={[0, radius * 1.5, 0]}
+          center
+          style={{ pointerEvents: "none" }}
+          zIndexRange={[20, 0]}
+        >
+          <div className="planet-label-anchor">
+            <button
+              type="button"
+              className="planet-label"
+              data-active={active}
+              onClick={(e) => {
+                e.stopPropagation();
+                selectMoon(parent.id, active ? null : sat.name);
+              }}
+            >
+              {sat.name}
+            </button>
+          </div>
+        </Html>
+      ) : null}
       <sphereGeometry args={[radius, 32, 24]} />
       <meshStandardMaterial
         key={tex ? "mapped" : "flat"}
         map={tex ?? undefined}
-        color={tex ? "#ffffff" : sat.color}
+        // The painted moon map is a neutral grey, so the moon's own colour
+        // has to tint it or Io, Europa and Titan all come out the same.
+        color={real ? "#ffffff" : sat.color}
         roughness={0.9}
       />
     </mesh>
@@ -311,12 +480,14 @@ function BodyLabel({
   name: string;
   radius: number;
 }) {
-  const show = useSolar((s) => s.showLabels);
+  const show = useSolar((s) => s.showLabels && !s.clean);
   const selectedId = useSolar((s) => s.selectedId);
   const galaxyView = useSolar((s) => s.galaxyView);
   const select = useSolar((s) => s.select);
   if (!show || galaxyView) return null;
-  if (selectedId && selectedId !== id) return null;
+  // Nothing while a world is selected: the panel already names it, and the
+  // pill floated over the planet or under the header.
+  if (selectedId) return null;
   const lift = radius + Math.max(0.22, radius * 0.18);
   return (
     <Html
@@ -343,7 +514,7 @@ function BodyLabel({
 }
 
 export function OrbitTrails() {
-  const show = useSolar((s) => s.showTrails);
+  const show = useSolar((s) => s.showTrails && !s.clean);
   const scaleMode = useSolar((s) => s.scaleMode);
   if (!show) return null;
   return (
@@ -374,9 +545,14 @@ function OrbitTrail({ body }: { body: BodyDef }) {
 
   useEffect(() => () => geometry.dispose(), [geometry]);
 
+  // One orbit matters at a time. The selected world's path is drawn up, the
+  // rest fall back; with nothing selected they all sit quietly.
+  const selectedId = useSolar((s) => s.selectedId);
+  const opacity = selectedId === body.id ? 0.5 : selectedId ? 0.06 : 0.13;
+
   return (
     <lineLoop geometry={geometry}>
-      <lineBasicMaterial color="#c8ccd4" transparent opacity={0.16} />
+      <lineBasicMaterial color="#c8ccd4" transparent opacity={opacity} />
     </lineLoop>
   );
 }
@@ -384,7 +560,7 @@ function OrbitTrail({ body }: { body: BodyDef }) {
 export function AsteroidBelt() {
   const mesh = useRef<InstancedMesh>(null);
   const scaleMode = useSolar((s) => s.scaleMode);
-  const count = 260;
+  const count = 1800;
   const mars = PLANETS.find((b) => b.id === "mars")!;
   const jupiter = PLANETS.find((b) => b.id === "jupiter")!;
   const inner = bodyOrbit(mars, scaleMode) + 2.2;
@@ -404,7 +580,9 @@ export function AsteroidBelt() {
       );
       dummy.rotation.set(Math.random() * 2, Math.random() * 2, Math.random() * 2);
       dummy.scale.setScalar(
-        (scaleMode === "true" ? 0.03 : 0.018) + Math.random() * 0.05,
+        // Small and many. At the old size a single rock was a fifth the
+        // width of Mars.
+        (scaleMode === "true" ? 0.012 : 0.008) + Math.random() ** 3 * 0.014,
       );
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
@@ -413,7 +591,7 @@ export function AsteroidBelt() {
   }, [count, inner, outer, scaleMode]);
 
   useFrame(() => {
-    if (mesh.current) mesh.current.rotation.y = simTimeRef.current * 0.012;
+    if (mesh.current) mesh.current.rotation.y = orbitTimeRef.current * 0.012;
   });
 
   return (

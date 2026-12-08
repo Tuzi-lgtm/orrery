@@ -1,5 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute } from "three";
-import { makeBar, makeCloud, makeCore, type CloudBuffers } from "./galaxy-generate";
+import { makeBar, makeCloud, makeCore, makeHalo, type CloudBuffers } from "./galaxy-generate";
 import type { GalaxyJob, GalaxyResponse } from "./galaxy-worker";
 import { createPool } from "./worker-pool";
 
@@ -9,15 +9,18 @@ export interface GalaxyGeometries {
   clusters: BufferGeometry;
   core: BufferGeometry;
   bar: BufferGeometry;
+  halo: BufferGeometry;
 }
 
 /** The five clouds, in the order they are dispatched. */
 const JOBS = {
-  stars: { kind: "cloud", cloud: "star", count: 280_000, seed: 4 },
+  // 9k of the star cloud's 340k went to the halo, so the total is unchanged.
+  stars: { kind: "cloud", cloud: "star", count: 331_000, seed: 4 },
   dust: { kind: "cloud", cloud: "dust", count: 42_000, seed: 19 },
   clusters: { kind: "cloud", cloud: "cluster", count: 36_000, seed: 27 },
   core: { kind: "core", count: 100_000 },
   bar: { kind: "bar", count: 22_000 },
+  halo: { kind: "halo", count: 9_000 },
 } satisfies Record<keyof GalaxyGeometries, GalaxyJob>;
 
 function toGeometry({ positions, colors, sizes }: CloudBuffers) {
@@ -36,6 +39,8 @@ function runInline(job: GalaxyJob): CloudBuffers {
       return makeBar(job.count);
     case "core":
       return makeCore(job.count);
+    case "halo":
+      return makeHalo(job.count);
   }
 }
 
