@@ -1,6 +1,6 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useRef } from "react";
-import { Vector3, type Object3D } from "three";
+import { Vector3, type Object3D, type PerspectiveCamera } from "three";
 import {
   SUN,
   bodyOrbit,
@@ -8,15 +8,13 @@ import {
   getBody,
   type ScaleMode,
 } from "@/lib/solar/bodies";
-import { bodyWorldPos, useSolar } from "@/lib/solar/store";
+import { bodyWorldPos, clearAreaRef, useSolar } from "@/lib/solar/store";
 import { GALAXY_CENTER } from "@/lib/solar/galaxy-generate";
 import { FRAME } from "@/lib/solar/frame-order";
 
-/** Matches the `lg` breakpoint the HUD uses to dock the panel on the right. */
-const SHEET_BELOW = 1024;
 const TAN_HALF_FOV = Math.tan((42 / 2) * (Math.PI / 180));
 const overviewVec = new Vector3();
-const galaxyCamVec = new Vector3();
+const sgrCamVec = new Vector3();
 
 /**
  * Where the wide shot sits, fitted to the window. It used to be one fixed
@@ -38,14 +36,32 @@ function overviewFor(mode: ScaleMode, aspect: number) {
   const elev = (wide ? 30 : 52) * (Math.PI / 180);
   return overviewVec.set(0, Math.sin(elev) * dist, Math.cos(elev) * dist);
 }
-const GALAXY_CAM = new Vector3(GALAXY_CENTER.x + 120, 1580, GALAXY_CENTER.z + 1180);
+// A low three-quarter view, about 27 degrees above the disc and close enough
+// that the near rim runs out of the bottom of the frame. It was 53 degrees and
+// further back: a plan view, which shows the arms and hides that the galaxy
+// has any depth.
+const GALAXY_CAM = new Vector3(GALAXY_CENTER.x + 130, 660, GALAXY_CENTER.z + 1300);
+// A tall screen comes round to the Sun's side of the galaxy and looks along
+// it: the Sun and "You are here" in the foreground below the centre, the far
+// side receding above. The disc is wider than the screen on purpose. Fitted
+// across a phone it is a small band in a black frame, and nothing about that
+// says large.
+const SUN_SIDE = Math.hypot(GALAXY_CENTER.x, GALAXY_CENTER.z);
+const GALAXY_CAM_TALL = new Vector3(
+  GALAXY_CENTER.x - (GALAXY_CENTER.x / SUN_SIDE) * 1950,
+  1500,
+  GALAXY_CENTER.z - (GALAXY_CENTER.z / SUN_SIDE) * 1950,
+);
 const ORIGIN = new Vector3(0, 0, 0);
 const destCam = new Vector3();
 const destTarget = new Vector3();
 const galaxyLook = new Vector3(GALAXY_CENTER.x, 0, GALAXY_CENTER.z);
 const offset = new Vector3();
 const UP = new Vector3(0, 1, 0);
-const SGR_CAM = new Vector3(GALAXY_CENTER.x + 26, 9.5, GALAXY_CENTER.z + 20);
+// Low over the plane of the disc, about 8 degrees up, and far enough back
+// to hold the whole disc: the angle the film favours, where the far side of
+// the disc is seen arching over the shadow.
+const SGR_CAM = new Vector3(GALAXY_CENTER.x + 46, 8.2, GALAXY_CENTER.z + 36);
 const SGR_LOOK = new Vector3(GALAXY_CENTER.x, 0, GALAXY_CENTER.z);
 
 type OrbitLike = Object3D & {
@@ -57,19 +73,28 @@ type OrbitLike = Object3D & {
   update: () => void;
 };
 
+/**
+ * How far back to stand so a subject of this radius fits the clear area with
+ * some air round it. Never closer than `floor`, which is the framing a wide
+ * open desktop gets.
+ */
+function fitDistance(radius: number, floor: number, viewH: number) {
+  const area = clearAreaRef.current;
+  if (!area) return floor;
+  const span = Math.min(area.w, area.h);
+  // On screen, radius_px = radius / (dist * tan(fov/2)) * viewH / 2.
+  const fit = (radius * viewH) / (2 * TAN_HALF_FOV * 0.36 * span);
+  return Math.max(floor, fit);
+}
+
 function frameBody(
   id: string,
   pos: { x: number; y: number; z: number },
   radius: number,
-  sheet: boolean,
+  viewH: number,
 ) {
-  // Below the desktop breakpoint the info panel is a sheet across the bottom
-  // of the screen, so stand further back (the globe would otherwise fill a
-  // narrow screen) and aim below the planet, which lifts it into the clear
-  // area above the sheet.
-  const tall = sheet;
-  destTarget.set(pos.x, pos.y - (tall ? radius * 1.25 : 0), pos.z);
-  const dist = Math.max(radius * (tall ? 8.8 : 5.8), id === "sun" ? 8 : 1.15);
+  destTarget.set(pos.x, pos.y, pos.z);
+  const dist = fitDistance(radius, Math.max(radius * 5.8, id === "sun" ? 8 : 1.15), viewH);
   if (id === "sun") {
     destCam.set(dist * 0.7, dist * 0.45, dist);
     return;
@@ -140,24 +165,67 @@ export function CameraRig() {
       const p = bodyWorldPos.get(selectedId);
       if (p) lastPos.current.set(p.x, p.y, p.z);
     }
-    camera.far = galaxyView ? 8000 : scaleMode === "true" ? 900 : 400;
-    camera.updateProjectionMatrix();
   }, [selectedId, focusGen, galaxyView, sgrASelected, scaleMode]);
+
+  const shift = useRef({ x: 0, y: 0 });
 
   useFrame((_, delta) => {
     const oc = (controls as OrbitLike | null) ?? null;
     const d = Math.min(delta, 0.1);
+
+    // Slide the picture so its centre lands in the middle of whatever area
+    // the open panel leaves clear. Done in the projection, not by aiming the
+    // camera off to one side: the subject stays the pivot when you drag, and
+    // picking and labels follow because they use the same projection.
+    const area = clearAreaRef.current;
+    const wantX = area ? area.x + area.w / 2 - size.width / 2 : 0;
+    const wantY = area ? area.y + area.h / 2 - size.height / 2 : 0;
+    const k = reduce.current ? 1 : Math.min(1, d * 4);
+    shift.current.x += (wantX - shift.current.x) * k;
+    shift.current.y += (wantY - shift.current.y) * k;
+    const cam = camera as PerspectiveCamera;
+    if (Math.abs(shift.current.x) < 0.5 && Math.abs(shift.current.y) < 0.5) {
+      if (cam.view?.enabled) cam.clearViewOffset();
+    } else {
+      cam.setViewOffset(
+        size.width,
+        size.height,
+        -shift.current.x,
+        -shift.current.y,
+        size.width,
+        size.height,
+      );
+    }
     const overview = overviewFor(scaleMode, aspect);
     const maxOut = Math.max(scaleMode === "true" ? 520 : 150, overview.length() * 1.5);
+    if (!galaxyView) {
+      // The far plane has to clear the far side of Neptune's orbit from as
+      // far out as the camera is allowed to go. It was a fixed 900 (400 in
+      // orrery scale), which was fine for the old fixed wide shot; once the
+      // wide shot was fitted to the window a phone could pull back past it,
+      // and the far arc of the outer orbits was sliced off behind the Sun.
+      const far = maxOut + bodyOrbit(getBody("neptune"), scaleMode) * 1.3;
+      if (camera.far !== far) {
+        camera.far = far;
+        camera.updateProjectionMatrix();
+      }
+    }
 
     if (galaxyView) {
       camera.far = 8000;
       camera.updateProjectionMatrix();
       // A tall screen needs to stand further back to fit the disc across.
       const toCam = sgrASelected
-        ? SGR_CAM
+        ? sgrCamVec
+            .copy(SGR_CAM)
+            .sub(SGR_LOOK)
+            // 15: the shadow, the arc over it and the bright inner disc. On a
+            // tall phone that means standing well back; the hole's card is
+            // now big enough that its edge never comes into frame.
+            .multiplyScalar(Math.min(2.8, fitDistance(15, SGR_CAM.distanceTo(SGR_LOOK), size.height) / SGR_CAM.distanceTo(SGR_LOOK)))
+            .add(SGR_LOOK)
         : aspect < 1
-          ? galaxyCamVec.copy(GALAXY_CAM).sub(galaxyLook).multiplyScalar(1.7).add(galaxyLook)
+          ? GALAXY_CAM_TALL
           : GALAXY_CAM;
       const toLook = sgrASelected ? SGR_LOOK : galaxyLook;
       if (oc) {
@@ -206,7 +274,7 @@ export function CameraRig() {
     const pos = bodyWorldPos.get(selectedId);
     if (!pos) return;
     const body = getBody(selectedId);
-    frameBody(selectedId, pos, bodyRadius(body, scaleMode), size.width < SHEET_BELOW);
+    frameBody(selectedId, pos, bodyRadius(body, scaleMode), size.height);
 
     if (fly.current > 0) {
       if (oc) oc.enabled = false;

@@ -41,7 +41,7 @@ import { requestTexture } from "@/lib/solar/texture-client";
 import type { TextureKind } from "@/lib/solar/texture-paint";
 import { PlanetMaterial } from "./planet-material";
 import { usePick } from "./use-pick";
-import { Corona, SunMaterial } from "./sun-material";
+import { Corona, Prominences, SunMaterial } from "./sun-material";
 
 const scratch = { x: 0, y: 0, z: 0 };
 const dummy = new Object3D();
@@ -156,9 +156,10 @@ export function Star() {
   return (
     <group ref={group}>
       <mesh {...pick}>
-        <sphereGeometry args={[radius, 64, 64]} />
+        <sphereGeometry args={[radius, 160, 120]} />
         <SunMaterial />
       </mesh>
+      <Prominences radius={radius} />
       <Corona radius={radius} />
       <sprite scale={[haze, haze, 1]}>
         <spriteMaterial
@@ -421,7 +422,7 @@ function Satellite({
   const selectMoon = useSolar((s) => s.selectMoon);
   const parentSelected = useSolar((s) => s.selectedId === parent.id);
   const active = useSolar((s) => s.moonName === sat.name && s.selectedId === parent.id);
-  const showLabels = useSolar((s) => s.showLabels);
+  const showLabels = useSolar((s) => s.showLabels && !s.clean);
   const pick = usePick(() => selectMoon(parent.id, sat.name));
   // Counter-clockwise seen from the north, like the planets. Triton is the
   // one large moon that really does go the other way.
@@ -479,7 +480,7 @@ function BodyLabel({
   name: string;
   radius: number;
 }) {
-  const show = useSolar((s) => s.showLabels);
+  const show = useSolar((s) => s.showLabels && !s.clean);
   const selectedId = useSolar((s) => s.selectedId);
   const galaxyView = useSolar((s) => s.galaxyView);
   const select = useSolar((s) => s.select);
@@ -513,7 +514,7 @@ function BodyLabel({
 }
 
 export function OrbitTrails() {
-  const show = useSolar((s) => s.showTrails);
+  const show = useSolar((s) => s.showTrails && !s.clean);
   const scaleMode = useSolar((s) => s.scaleMode);
   if (!show) return null;
   return (
