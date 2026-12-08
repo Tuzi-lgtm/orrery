@@ -109,6 +109,15 @@
     background-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* Over the galaxy's bright core a bare name washes out, so it gets the same
+   backing as "You are here". */
+.planet-label[data-backed="true"] {
+  background: color-mix(in oklab, var(--color-surface) 80%, transparent);
+  color: var(--color-fg);
+  padding: 0.35rem 0.7rem;
+  text-shadow: none;
+}
+
 .planet-label:hover {
   color: var(--color-fg);
 }
