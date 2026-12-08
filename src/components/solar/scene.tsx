@@ -67,10 +67,15 @@ export function Scene() {
   const sgrASelected = useSolar((s) => s.sgrASelected);
   const paused = useSolar((s) => s.paused);
   const dismissHint = useSolar((s) => s.dismissHint);
+  const reducedMotion =
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   return (
     <Canvas
       camera={{ position: [0, 26, 68], fov: 42, near: 0.08, far: 8000 }}
-      dpr={[1, 1.75]}
+      // Up to 2 device pixels per CSS pixel. At the old cap of 1.75 the
+      // hair-thin threads on the Sun broke up into steps on a phone screen.
+      dpr={[1, 2]}
       gl={{ antialias: true, alpha: false, powerPreference: "high-performance" }}
       onCreated={({ gl, camera }) => {
         gl.toneMappingExposure = 1.2;
@@ -90,7 +95,10 @@ export function Scene() {
       <hemisphereLight
         args={["#c5cdd8", "#0a080c", galaxyView ? 0.12 : selectedId ? 0.02 : 0.12]}
       />
-      <StarField visible={!galaxyView} />
+      {/* Field stars stay on behind the galaxy: a few points that do not move
+          are what the disc is seen to turn against. Sagittarius A* keeps the
+          sky it was approved with. */}
+      <StarField visible={!sgrASelected} />
       <Suspense fallback={null}>
         <CameraFar far={8000} />
         <SimulationClock />
@@ -109,7 +117,7 @@ export function Scene() {
           dampingFactor={0.08}
           enablePan={false}
           autoRotate={
-            selectedId === null && !sgrASelected && !paused && !galaxyView
+            selectedId === null && !sgrASelected && !paused && (!galaxyView || !reducedMotion)
           }
           autoRotateSpeed={galaxyView ? 0.12 : 0.18}
         />
@@ -119,9 +127,9 @@ export function Scene() {
               every frame just to return the input untouched. */}
           {galaxyView ? <GravityLensPass /> : null}
           <Bloom
-            luminanceThreshold={sgrASelected ? 0.8 : galaxyView ? 0.82 : 1.0}
+            luminanceThreshold={sgrASelected ? 0.9 : galaxyView ? 0.82 : 1.0}
             mipmapBlur
-            intensity={sgrASelected ? 0.5 : galaxyView ? 0.55 : 0.85}
+            intensity={sgrASelected ? 0.5 : galaxyView ? 0.55 : 0.68}
             radius={0.85}
           />
           {/* The composer renders to a linear target, so nothing was tone
