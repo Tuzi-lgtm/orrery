@@ -16,7 +16,9 @@ export function SolarApp() {
 
   return (
     <main className="relative h-dvh overflow-hidden bg-bg text-fg">
-      <div className="absolute inset-0">
+      {/* Keyed so the wrapper remounts, and the fade runs, when the scene
+          arrives. Without it the solar system cut in from black. */}
+      <div key={Scene ? "scene" : "loading"} className="absolute inset-0 scene-fade">
         {Scene ? (
           <Scene />
         ) : (
@@ -25,7 +27,7 @@ export function SolarApp() {
           </div>
         )}
       </div>
-      <Hud />
+      <Hud ready={Scene !== null} />
     </main>
   );
 }

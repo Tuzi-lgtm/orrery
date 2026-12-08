@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BODIES, PLANETS, bodyOrbit, getBody, orbitPoint } from "./bodies.ts";
+import {
+  BODIES,
+  PLANETS,
+  bodyOrbit,
+  getBody,
+  orbitPoint,
+  placeAtDate,
+} from "./bodies.ts";
 
 const at = (body: (typeof BODIES)[number], t: number) =>
   orbitPoint(body, t, { x: 0, y: 0, z: 0 });
@@ -76,5 +83,37 @@ test("the Sun stays at the origin in both scale modes", () => {
   for (const mode of ["visual", "true"] as const) {
     const p = orbitPoint(getBody("sun"), 12.5, { x: 0, y: 0, z: 0 }, mode);
     assert.deepEqual(p, { x: 0, y: 0, z: 0 });
+  }
+});
+
+/** Heliocentric longitude in degrees, counter-clockwise from +x seen from +y. */
+function longitude(id: Parameters<typeof getBody>[0]) {
+  const p = at(getBody(id), 0);
+  return ((Math.atan2(-p.z, p.x) * 180) / Math.PI + 360) % 360;
+}
+
+test("planets start where they really are on a given date", () => {
+  // On 6 December the Sun is seen from Earth at ecliptic longitude ~254, so
+  // Earth is seen from the Sun on the opposite side, at ~74.
+  placeAtDate(new Date(Date.UTC(2026, 11, 6, 12)));
+  const earth = longitude("earth");
+  assert.ok(Math.abs(earth - 74) < 2, `Earth at ${earth.toFixed(1)}, expected ~74`);
+
+  // At the J2000 epoch Earth is three days short of perihelion, which lies
+  // at longitude 102.9.
+  placeAtDate(new Date(Date.UTC(2000, 0, 1, 12)));
+  const j2000 = longitude("earth");
+  assert.ok(Math.abs(j2000 - 100.4) < 1.5, `Earth at ${j2000.toFixed(1)}, expected ~100.4`);
+  placeAtDate(new Date());
+});
+
+test("planets go round counter-clockwise seen from the north", () => {
+  for (const body of PLANETS) {
+    const a = at(body, 0);
+    const b = at(body, body.period / 200);
+    // z component of a x b in a frame with +y up: positive means the turn
+    // from a to b is counter-clockwise looking down from +y.
+    const turn = a.z * b.x - a.x * b.z;
+    assert.ok(turn > 0, `${body.name} runs clockwise`);
   }
 });

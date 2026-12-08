@@ -1,70 +1,48 @@
 # Orrery
 
-Interactive 3D solar system. Orbiting planets, pause / speed, labels, orbital trails, click-to-focus camera, **Orrery / True size** scale, and optional OM ambient sound.
+An interactive 3D model of the solar system, and of the Milky Way around it.
+
+- Planets start where they really are today and follow real orbit shapes.
+- Earth, Mars, Jupiter, Mercury and the Moon use NASA photographs.
+- Select a planet or one of seven large moons for its facts.
+- **Orrery** scale fits everything on screen; **True size** keeps real size ratios.
+- **Milky Way** view, with Sagittarius A* at the centre.
+- Optional ambient sound.
+
+Live at https://orrery-peach.vercel.app. The ⓘ button in the app says what is
+real and what is compressed.
 
 ## Run locally
 
 You need **Node.js 20+** and npm.
 
 ```bash
-unzip orrery.zip
-cd orrery
-npm install
+npm ci
 npm run dev
 ```
 
-Then open [http://localhost:8080](http://localhost:8080) on this computer.
+Then open [http://localhost:8080](http://localhost:8080).
 
-## Deploy to Vercel (iPhone, no PC left on)
-
-The project is already set up for Vercel. Easiest path if you have GitHub:
-
-### GitHub + Vercel
-
-In PowerShell, in `F:\AI\Projects\orrery`:
-
-```powershell
-git init
-git add .
-git commit -m "Orrery"
-gh repo create orrery --public --source=. --remote=origin --push
+```bash
+npm test          # unit tests
+npm run typecheck
+npm run build     # what Vercel runs
 ```
 
-If you don’t have `gh`, create an empty repo at [github.com/new](https://github.com/new), then:
+## Deploy
 
-```powershell
-git init
-git add .
-git commit -m "Orrery"
-git branch -M main
-git remote add origin https://github.com/YOUR_USER/orrery.git
-git push -u origin main
-```
+The repo is connected to Vercel. **Every push to `main` deploys to production**,
+and every other pushed branch gets a preview deployment. So work on a branch and
+open a pull request; merging is releasing.
 
-Then:
+No `DATABASE_URL` is needed.
 
-1. Open [vercel.com/new](https://vercel.com/new)
-2. Import the `orrery` repo
-3. Leave the defaults (build is `npm run build`)
-4. Click **Deploy**
-
-You’ll get `https://orrery-xxxx.vercel.app`. Open it on the iPhone. Share → **Add to Home Screen**. Later pushes to `main` redeploy automatically.
-
-No `DATABASE_URL` needed.
-
-### Or just the Vercel CLI
-
-```powershell
-npx vercel login
-npx vercel
-npx vercel --prod
-```
 ## Try it on an iPhone (local PC still running)
 
-The zip is the source — iPhone Safari cannot run `npm` itself. Start the app on your computer, then open it from the phone on the **same Wi‑Fi**.
+To test a branch before it is deployed, start the app on your computer and open it from the phone on the **same Wi‑Fi**.
 
 1. On the computer: `npm run dev`
-2. Find that computer’s LAN address (macOS: System Settings → Network, or `ipconfig getifaddr en0`)
+2. Find that computer’s LAN address (Windows: `ipconfig`; macOS: `ipconfig getifaddr en0`)
 3. On the iPhone, open Safari to `http://YOUR_LAN_IP:8080`  
    Example: `http://192.168.1.23:8080`
 4. If it fails to load, allow incoming connections for Node in the firewall.
@@ -75,7 +53,6 @@ The zip is the source — iPhone Safari cannot run `npm` itself. Start the app o
 - Add to Home Screen works (touch icon is included).
 - iPhone 12 and newer feel best. Low Power Mode may drop frames.
 
-Optional login uses a local PGLite database. A real database is not required.
 
 ## Where the solar system lives
 
@@ -96,6 +73,8 @@ Optional login uses a local PGLite database. A real database is not required.
 | `src/lib/solar/store.ts` | Pause, speed, selected world, scale, mute |
 | `src/lib/solar/galaxy-generate.ts` | Star / dust / bar / core generation |
 | `src/lib/solar/texture-paint.ts` | Procedural maps, painted pixel by pixel |
+| `src/lib/solar/real-maps.ts` | Loader for the photographic maps |
+| `public/textures/` | NASA maps, with sources and licences in `SOURCES.md` |
 | `src/lib/solar/audio.ts` | OM drone / whoosh |
 
 Planet textures and the galaxy point clouds are generated in web workers
@@ -106,6 +85,7 @@ first frame. The galaxy is only built once you open that view.
 
 - Drag to orbit, pinch/scroll to zoom
 - Click a planet or use the world list to focus
+- With a planet selected, click a moon’s name for its facts
 
 | Key | Does |
 |---|---|
@@ -119,6 +99,8 @@ first frame. The galaxy is only built once you open that view.
 
 Shortcuts are ignored while a modifier is held, so browser bindings still work.
 
-- **True size** uses real diameter ratios. Distances stay compressed so Neptune fits.
+- **True size** uses real diameter ratios. Distances are shrunk about 380 times so Neptune fits.
+- Orbit speeds are compressed so the outer planets visibly move; the clock counts Earth’s laps.
+- A selected planet’s orbit slows down so the close-up holds still.
 - Orbits follow Kepler's second law, so eccentric worlds visibly speed up near
   the Sun — Mercury runs 2.3x faster at perihelion than at aphelion.
